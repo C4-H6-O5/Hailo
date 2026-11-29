@@ -1,6 +1,9 @@
 package com.hailo.app.model
 
-// Add @Serializable (kotlinx-serialization) when the JSON card transfer is built.
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
 data class CardPayload(
     val userId: Long,
     val fullName: String,
@@ -11,3 +14,9 @@ data class CardPayload(
     val timestamp: Long,
     val sessionToken: String
 )
+
+private val cardJson = Json { ignoreUnknownKeys = true }
+
+fun CardPayload.toJson(): String = cardJson.encodeToString(CardPayload.serializer(), this)
+
+fun cardFromJson(s: String): CardPayload = cardJson.decodeFromString(CardPayload.serializer(), s)

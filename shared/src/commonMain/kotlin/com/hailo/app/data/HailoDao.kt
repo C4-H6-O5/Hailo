@@ -14,6 +14,9 @@ interface HailoDao {
     @Query("SELECT * FROM users LIMIT 1")
     fun observeUser(): Flow<User?>
 
+    @Query("SELECT * FROM users LIMIT 1")
+    suspend fun getUser(): User?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEvent(event: Event)
 
@@ -33,8 +36,14 @@ interface HailoDao {
     @Query("DELETE FROM discovered_peers WHERE eventHash = :eventHash")
     suspend fun clearPeers(eventHash: Int)
 
+    @Query("SELECT interested FROM discovered_peers WHERE userShortId = :id")
+    suspend fun isPeerInterested(id: Long): Boolean?
+
     @Insert
     suspend fun insertLog(log: ConnectionLog)
+
+    @Query("SELECT COUNT(*) FROM connection_logs WHERE peerShortId = :peerId AND eventHash = :eventHash")
+    suspend fun countLogsForPeer(peerId: Long, eventHash: Int): Int
 
     @Query("SELECT * FROM connection_logs ORDER BY timestamp DESC")
     fun observeLogs(): Flow<List<ConnectionLog>>
