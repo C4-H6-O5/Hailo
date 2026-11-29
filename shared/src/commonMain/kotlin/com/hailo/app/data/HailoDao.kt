@@ -17,6 +17,9 @@ interface HailoDao {
     @Query("SELECT * FROM users LIMIT 1")
     suspend fun getUser(): User?
 
+    @Query("DELETE FROM users")
+    suspend fun clearUsers()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEvent(event: Event)
 

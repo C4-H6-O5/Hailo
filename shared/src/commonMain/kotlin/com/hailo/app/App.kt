@@ -43,11 +43,12 @@ fun App(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(vm: HailoViewModel) {
-    var name by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("") }
-    var link by remember { mutableStateOf("") }
-    var bio by remember { mutableStateOf("") }
-    var skillMask by remember { mutableStateOf(Skills.KOTLIN) }
+    val user by vm.user.collectAsState()
+    var name by remember(user) { mutableStateOf(user?.fullName ?: "") }
+    var role by remember(user) { mutableStateOf(user?.courseOrRole ?: "") }
+    var link by remember(user) { mutableStateOf(user?.socialLink ?: "") }
+    var bio by remember(user) { mutableStateOf(user?.bio ?: "") }
+    var skillMask by remember(user) { mutableStateOf(user?.skillMask ?: Skills.KOTLIN) }
 
     Column(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -72,7 +73,7 @@ fun OnboardingScreen(vm: HailoViewModel) {
         Button(
             onClick = { vm.saveProfile(name, role.ifBlank { "CS Student" }, link, bio, skillMask) },
             enabled = name.isNotBlank()
-        ) { Text("Continue") }
+        ) { Text(if (user != null) "Save" else "Continue") }
     }
 }
 
@@ -81,7 +82,10 @@ fun EventJoinScreen(vm: HailoViewModel) {
     var code by remember { mutableStateOf("CICS-2026") }
     Text("Join an event", style = MaterialTheme.typography.headlineSmall)
     OutlinedTextField(code, { code = it }, label = { Text("Event code") })
-    Button(onClick = { vm.joinEvent(code) }) { Text("Join") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { vm.joinEvent(code) }) { Text("Join") }
+        OutlinedButton(onClick = { vm.editProfile() }) { Text("Edit profile") }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -99,9 +103,10 @@ fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
         OutlinedButton(onClick = { vm.simulatePeer() }) { Text("Simulate peer") }
         OutlinedButton(onClick = { vm.simulateExchange() }) { Text("Simulate exchange") }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { vm.clearPeers() }) { Text("Clear list") }
         OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("Saved") }
+        OutlinedButton(onClick = { vm.editProfile() }) { Text("Edit profile") }
     }
     Text("Me: #${vm.myIdTail}", style = MaterialTheme.typography.bodySmall)
     Text(
@@ -139,7 +144,7 @@ fun HandshakeScreen(vm: HailoViewModel) {
                 if (s.card.courseOrRole.isNotBlank()) Text(s.card.courseOrRole)
                 if (s.card.skills.isNotEmpty()) Text("Skills: ${s.card.skills.joinToString()}")
                 if (s.card.socialLink.isNotBlank()) Text("Link: ${s.card.socialLink}")
-                if (s.card.bio.isNotBlank()) Text(s.card.bio)
+                if (s.card.bio.isNotBlank()) Text("Bio: ${s.card.bio}")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
                     OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("View saved") }

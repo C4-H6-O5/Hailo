@@ -32,10 +32,13 @@ class HailoViewModel(
         _screen.value = s
     }
 
-    private val myId = Random.nextLong()
-    val myIdTail: String = myId.toString().takeLast(4)
+    private var myId: Long = Random.nextLong()
+    val myIdTail: String get() = myId.toString().takeLast(4)
     private var mySkillMask = Skills.KOTLIN
     private val eventHash = MutableStateFlow(0)
+
+    val user: StateFlow<User?> = dao.observeUser()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val bleStatus: StateFlow<BleStatus> = scanner.status
 
@@ -60,6 +63,14 @@ class HailoViewModel(
 
     init {
         viewModelScope.launch {
+            val existing = dao.getUser()
+            if (existing != null) {
+                myId = existing.userShortId
+                mySkillMask = existing.skillMask
+                if (_screen.value == Screen.Onboarding) go(Screen.EventJoin)
+            }
+        }
+        viewModelScope.launch {
             exchangeState.collect { state ->
                 if (state is ExchangeState.Connecting || state is ExchangeState.Done) {
                     go(Screen.Handshake)
@@ -68,9 +79,12 @@ class HailoViewModel(
         }
     }
 
+    fun editProfile() = go(Screen.Onboarding)
+
     fun saveProfile(name: String, role: String, link: String, bio: String, skillMask: Int) =
         viewModelScope.launch {
             mySkillMask = skillMask
+            dao.clearUsers()
             dao.upsertUser(User(myId, name, role, skillMask, bio, link, 0xFF6750A4))
             go(Screen.EventJoin)
         }
