@@ -1,30 +1,45 @@
 package com.hailo.app
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
-import com.hailo.app.data.DiscoveredPeer
-import kotlin.math.cos
-import kotlin.math.sin
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hailo.app.data.DiscoveredPeer
 import com.hailo.app.data.HailoDatabase
 import com.hailo.app.exchange.CardExchanger
 import com.hailo.app.exchange.ExchangeState
 import com.hailo.app.model.Skills
 import com.hailo.app.model.cardFromJson
 import com.hailo.app.proximity.ProximityScanner
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val DEFAULT_EVENT_CODE = "CICS-2026"
+
+private fun eventDisplayName(code: String): String {
+    val clean = code.trim().ifBlank { DEFAULT_EVENT_CODE }
+    return if (clean.equals(DEFAULT_EVENT_CODE, ignoreCase = true)) "CICS Tech Summit" else clean.uppercase()
+}
 
 @Composable
 fun App(
@@ -41,6 +56,20 @@ fun App(
 
     var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
     var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
+    var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
+    val myCardStyle = CardStyle.entries.firstOrNull { it.name == myCardStyleName } ?: CardStyle.Black
+
+    // UI-only direct-to-Nearby state until backend routes saveProfile()/init directly to Screen.Nearby.
+    var currentEventCode by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
+    var manualEventJoin by rememberSaveable { mutableStateOf(false) }
+
+    // Single call site for vm.joinEvent(...) so adding offerMask/lookingMask in the next PR touches one line.
+    val joinEvent: (String) -> Unit = { rawCode ->
+        val clean = rawCode.trim().ifBlank { DEFAULT_EVENT_CODE }
+        currentEventCode = clean
+        manualEventJoin = false
+        vm.joinEvent(clean)
+    }
 
     LaunchedEffect(exchangeState) {
         if (exchangeState is ExchangeState.Connecting || exchangeState is ExchangeState.Done) {
@@ -48,12 +77,42 @@ fun App(
         }
     }
 
-    HailoTheme {
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.safeContentPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HailoTopBar(onOpenDemoTools = { demoSheetOpen = true })
+    LaunchedEffect(screen, manualEventJoin) {
+        if (screen == Screen.EventJoin && !manualEventJoin) {
+            joinEvent(currentEventCode)
+        }
+    }
 
-                val activePreview = previewExchange
+    val activePreview = previewExchange
+    val showBottomNav = activePreview == null && (screen == Screen.Nearby || screen == Screen.Saved)
+    val topStatusLabel = if (screen == Screen.Saved && activePreview == null) "On this phone" else "Offline"
+
+    HailoTheme {
+        Scaffold(
+            containerColor = HailoColors.Background,
+            bottomBar = {
+                if (showBottomNav) {
+                    HailoBottomNav(
+                        currentScreen = screen,
+                        onSelectNearby = { vm.go(Screen.Nearby) },
+                        onSelectConnections = { vm.go(Screen.Saved) },
+                        onSelectProfile = { vm.editProfile() },
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = HailoSpacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                HailoTopBar(
+                    statusLabel = topStatusLabel,
+                    onOpenDemoTools = { demoSheetOpen = true },
+                )
+
                 if (activePreview != null) {
                     HandshakeScreen(
                         vm = vm,
@@ -62,9 +121,35 @@ fun App(
                     )
                 } else {
                     when (screen) {
-                        Screen.Onboarding -> OnboardingScreen(vm)
-                        Screen.EventJoin -> EventJoinScreen(vm)
-                        Screen.Nearby -> NearbyScreen(vm, ensurePermissions)
+                        Screen.Onboarding -> OnboardingScreen(
+                            vm = vm,
+                            cardStyle = myCardStyle,
+                            onCardStyleChange = { myCardStyleName = it.name },
+                            onBackToNearby = { vm.go(Screen.Nearby) },
+                        )
+                        Screen.EventJoin -> {
+                            if (manualEventJoin) {
+                                EventJoinScreen(
+                                    initialCode = currentEventCode,
+                                    onJoinEvent = joinEvent,
+                                    onBackToNearby = {
+                                        manualEventJoin = false
+                                        vm.go(Screen.Nearby)
+                                    },
+                                )
+                            } else {
+                                Box(Modifier.fillMaxSize())
+                            }
+                        }
+                        Screen.Nearby -> NearbyScreen(
+                            vm = vm,
+                            eventCode = currentEventCode,
+                            onOpenJoinEvent = {
+                                manualEventJoin = true
+                                vm.go(Screen.EventJoin)
+                            },
+                            ensurePermissions = ensurePermissions,
+                        )
                         Screen.Handshake -> HandshakeScreen(vm)
                         Screen.Saved -> SavedScreen(vm)
                     }
@@ -105,82 +190,379 @@ fun App(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OnboardingScreen(vm: HailoViewModel) {
+fun OnboardingScreen(
+    vm: HailoViewModel,
+    cardStyle: CardStyle = CardStyle.Black,
+    onCardStyleChange: (CardStyle) -> Unit = {},
+    onBackToNearby: () -> Unit = {},
+) {
     val user by vm.user.collectAsState()
     var name by remember(user) { mutableStateOf(user?.fullName ?: "") }
     var role by remember(user) { mutableStateOf(user?.courseOrRole ?: "") }
     var link by remember(user) { mutableStateOf(user?.socialLink ?: "") }
     var bio by remember(user) { mutableStateOf(user?.bio ?: "") }
     var skillMask by remember(user) { mutableStateOf(user?.skillMask ?: Skills.KOTLIN) }
+    var skillsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val fieldShape = RoundedCornerShape(HailoRadii.Field)
+    val fieldColors = hailoTextFieldColors()
 
     Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(bottom = HailoSpacing.Xl),
+        verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
     ) {
-        Text("Make your card.", style = MaterialTheme.typography.headlineMedium)
-        Text("Built to make your network grow.")
-        var style by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
-        Badge(name.ifBlank { "Your name" }, role, Skills.names(skillMask), CardStyle.valueOf(style))
-        Text("Preview color", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CardStyle.entries.forEach { choice ->
-                FilterChip(selected = style == choice.name, onClick = { style = choice.name }, label = { Text(choice.name) })
-            }
+        ScreenEyebrow(label = if (user != null) "MY PROFILE" else "PROFILE SETUP")
+
+        Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
+            Text(
+                text = if (user != null) "Edit your card." else "Make your card.",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            Text(
+                text = "Built to make your network grow.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
-        OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(role, { role = it }, label = { Text("Course or role") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(link, { link = it }, label = { Text("LinkedIn / GitHub") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(bio, { bio = it }, label = { Text("Short bio") }, modifier = Modifier.fillMaxWidth())
-        Text("Skills", style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Skills.all.forEach { (label, bit) ->
-                val selected = (skillMask and bit) != 0
-                FilterChip(
-                    selected = selected,
-                    onClick = { skillMask = skillMask xor bit },
-                    label = { Text(label) }
+
+        Badge(
+            name = name.trim().ifBlank { "Your name" },
+            role = role.trim().ifBlank { "Course or role" },
+            skills = Skills.names(skillMask),
+            style = cardStyle,
+            showBrandHeader = true,
+            showInitials = false,
+        )
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Name") },
+            placeholder = { Text("Mika Reyes", color = HailoColors.Outline) },
+            leadingIcon = {
+                PersonIcon(
+                    color = HailoColors.SupportingText,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            singleLine = true,
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = role,
+            onValueChange = { role = it },
+            label = { Text("Course or role") },
+            placeholder = { Text("Product designer", color = HailoColors.Outline) },
+            singleLine = true,
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Skills",
+                style = MaterialTheme.typography.labelLarge,
+                color = HailoColors.SupportingText,
+            )
+            val showAllSkills = skillsExpanded || skillMask == 0
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Skills.all.forEach { (label, bit) ->
+                    val selected = (skillMask and bit) != 0
+                    if (showAllSkills || selected) {
+                        FilterChip(
+                            selected = selected,
+                            onClick = { skillMask = skillMask xor bit },
+                            shape = RoundedCornerShape(HailoRadii.Pill),
+                            leadingIcon = if (selected) {
+                                {
+                                    CheckIcon(
+                                        color = HailoColors.OnSelectedContainer,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            } else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = HailoColors.Surface,
+                                labelColor = HailoColors.SupportingText,
+                                selectedContainerColor = HailoColors.SelectedContainer,
+                                selectedLabelColor = HailoColors.OnSelectedContainer,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = HailoColors.Outline,
+                                selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                            ),
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        )
+                    }
+                }
+                AssistChip(
+                    onClick = { skillsExpanded = !skillsExpanded },
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = HailoColors.Surface,
+                        labelColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    label = {
+                        Text(
+                            text = if (showAllSkills) "Done" else "+ Edit skills",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
                 )
             }
         }
-        Button(
-            onClick = { vm.saveProfile(name, role.ifBlank { "CS Student" }, link, bio, skillMask) },
-            enabled = name.isNotBlank()
-        ) { Text(if (user != null) "Save" else "Continue") }
+
+        OutlinedTextField(
+            value = link,
+            onValueChange = { link = it },
+            label = { Text("LinkedIn or GitHub link") },
+            placeholder = { Text("linkedin.com/in/yourname", color = HailoColors.Outline) },
+            leadingIcon = {
+                LinkIcon(
+                    color = HailoColors.SupportingText,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            singleLine = true,
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+            value = bio,
+            onValueChange = { bio = it },
+            label = { Text("Short bio") },
+            placeholder = { Text("I design tools for student teams.", color = HailoColors.Outline) },
+            maxLines = 3,
+            shape = fieldShape,
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        CardColorPicker(selected = cardStyle, onSelect = onCardStyleChange)
+
+        Spacer(Modifier.height(HailoSpacing.Xs))
+
+        HailoPrimaryButton(
+            onClick = {
+                vm.saveProfile(
+                    name.trim(),
+                    role.trim().ifBlank { "CS Student" },
+                    link.trim(),
+                    bio.trim(),
+                    skillMask,
+                )
+            },
+            enabled = name.isNotBlank(),
+        ) {
+            CardGlyphIcon(
+                color = LocalContentColor.current,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(HailoSpacing.Sm))
+            Text(
+                text = if (user != null) "Save my card" else "Create my card",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        if (user != null) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                TextButton(onClick = onBackToNearby) {
+                    ArrowLeftIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Back to nearby", color = HailoColors.PrimaryAction, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
     }
 }
 
 @Composable
-fun EventJoinScreen(vm: HailoViewModel) {
-    var code by remember { mutableStateOf("CICS-2026") }
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Badge("Event invitation", "Use the same code as the people you want to meet.", emptyList())
-    Text("Join your event.", style = MaterialTheme.typography.headlineSmall)
-    OutlinedTextField(code, { code = it }, label = { Text("Event code") })
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = code.isNotBlank(), onClick = { vm.joinEvent(code.trim()) }) { Text("Join") }
-        OutlinedButton(onClick = { vm.editProfile() }) { Text("Edit profile") }
-    }
+fun EventJoinScreen(
+    initialCode: String = DEFAULT_EVENT_CODE,
+    onJoinEvent: (String) -> Unit,
+    onBackToNearby: () -> Unit,
+) {
+    var code by rememberSaveable(initialCode) { mutableStateOf(initialCode) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding()
+            .padding(bottom = HailoSpacing.Xl),
+        verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+    ) {
+        ScreenEyebrow(label = "EVENT ACCESS")
+
+        Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
+            Text(
+                text = "Join your event.",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+            Text(
+                text = "Enter an event code to discover peers at that event.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        EventInvitationCard(code = code)
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Event code",
+                style = MaterialTheme.typography.labelLarge,
+                color = HailoColors.SupportingText,
+            )
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                ),
+                shape = RoundedCornerShape(HailoRadii.Field),
+                colors = hailoTextFieldColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = "Use the code on your event invitation.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        HailoPrimaryButton(
+            enabled = code.isNotBlank(),
+            onClick = { onJoinEvent(code.trim()) },
+        ) {
+            ArrowRightIcon(
+                color = LocalContentColor.current,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(HailoSpacing.Sm))
+            Text(
+                text = "Join event",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        Text(
+            text = "People using the same event code can discover each other offline.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
+        HailoSecondaryButton(onClick = onBackToNearby) {
+            ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(HailoSpacing.Sm))
+            Text("Back to nearby", style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
 @Composable
-fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
+fun NearbyScreen(
+    vm: HailoViewModel,
+    eventCode: String = DEFAULT_EVENT_CODE,
+    onOpenJoinEvent: () -> Unit = {},
+    ensurePermissions: (() -> Unit) -> Unit,
+) {
     val peers by vm.peers.collectAsState()
     val running by vm.running.collectAsState()
 
     var radar by rememberSaveable { mutableStateOf(true) }
     val exchange by vm.exchangeState.collectAsState()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+        contentPadding = PaddingValues(bottom = HailoSpacing.Xl),
+    ) {
         item {
-            Text("Nearby", style = MaterialTheme.typography.headlineMedium)
-            Text("${peers.size} peers · " + if (running) "Discovery active" else "Discovery paused")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { if (running) vm.stop() else ensurePermissions { vm.start() } }) {
-                    Text(if (running) "Stop discovery" else "Start discovery")
+            Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Nearby", style = MaterialTheme.typography.headlineLarge)
+                    Text(
+                        text = "${peers.size} peers · " + if (running) "Discovery active" else "Discovery paused",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
-                OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("Connections") }
-                TextButton(onClick = vm::editProfile) { Text("My profile") }
+
+                Surface(
+                    shape = RoundedCornerShape(HailoRadii.Card),
+                    color = HailoColors.Surface,
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = HailoSpacing.Md),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "ACTIVE EVENT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.SupportingText,
+                            )
+                            Text(
+                                text = eventDisplayName(eventCode),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = eventCode.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.ActiveConnection,
+                            )
+                        }
+                        HailoStatusPill(
+                            text = "Join event",
+                            containerColor = HailoColors.SelectedContainer,
+                            contentColor = HailoColors.PrimaryAction,
+                            borderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
+                            leadingIcon = {
+                                EventTicketIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(14.dp))
+                            },
+                            onClick = onOpenJoinEvent,
+                        )
+                    }
+                }
+
+                HailoPrimaryButton(
+                    onClick = { if (running) vm.stop() else ensurePermissions { vm.start() } },
+                ) {
+                    Text(
+                        text = if (running) "Stop discovery" else "Start discovery",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
         item {
@@ -249,38 +631,51 @@ fun HandshakeScreen(
     onDismissPreview: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = HailoSpacing.Xl),
+        verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+    ) {
         if (previewState != null) {
-            Text(
-                text = "UI preview (local state only)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.secondary,
+            HailoStatusPill(
+                text = "UI preview · local state only",
+                containerColor = HailoColors.VerifiedContainer,
+                contentColor = HailoColors.ActiveConnection,
+                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
             )
         }
         when (val current = previewState ?: state) {
-            ExchangeState.Idle -> Text("Ready for an introduction")
+            ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
             is ExchangeState.Waiting -> {
-                Text("Waiting for #${current.peerId.toString().takeLast(4)}")
-                LinearProgressIndicator()
+                Text("Waiting for #${current.peerId.toString().takeLast(4)}", style = MaterialTheme.typography.headlineLarge)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Connecting -> {
-                Text("Connecting to #${current.peerId.toString().takeLast(4)}…")
-                LinearProgressIndicator()
+                Text("Connecting to #${current.peerId.toString().takeLast(4)}…", style = MaterialTheme.typography.headlineLarge)
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Failed -> {
-                Text("Exchange interrupted")
-                Text(current.reason)
-                Text("NFC fallback · planned", style = MaterialTheme.typography.labelMedium)
+                Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge)
+                Text(current.reason, style = MaterialTheme.typography.bodyMedium)
+                HailoStatusPill(text = "NFC tap fallback · planned")
             }
             is ExchangeState.Done -> {
-                Text("Connected!", style = MaterialTheme.typography.headlineMedium)
+                Text("Connected!", style = MaterialTheme.typography.headlineLarge)
                 ReceivedProfile(current.card)
-                Text("Connection saved on this phone.")
-                Button(onClick = { vm.go(Screen.Saved) }) { Text("View connections") }
+                Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
+                HailoPrimaryButton(onClick = { vm.go(Screen.Saved) }) {
+                    PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(HailoSpacing.Sm))
+                    Text("View connections", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
-        OutlinedButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
-            Text("Back to nearby")
+        HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
+            ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(HailoSpacing.Sm))
+            Text("Back to nearby", style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -288,13 +683,24 @@ fun HandshakeScreen(
 @Composable
 fun SavedScreen(vm: HailoViewModel) {
     val logs by vm.logs.collectAsState()
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+        contentPadding = PaddingValues(bottom = HailoSpacing.Xl),
+    ) {
         item {
-            Text("Connections", style = MaterialTheme.typography.headlineMedium)
-            Text("Saved on this phone · ${logs.size}")
-            Button(onClick = {}, enabled = false) { Text("Sync now") }
-            OutlinedButton(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
-            if (logs.isEmpty()) Text("Your first introduction will appear here after you both share cards.")
+            Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
+                Text("Connections", style = MaterialTheme.typography.headlineLarge)
+                Text("Saved on this phone · ${logs.size}", style = MaterialTheme.typography.bodyMedium)
+                HailoSecondaryButton(onClick = {}, enabled = false) {
+                    Text("Sync now · unavailable", style = MaterialTheme.typography.labelLarge)
+                }
+                if (logs.isEmpty()) {
+                    Text(
+                        text = "Your first introduction will appear here after you both share cards.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
         }
         items(logs, key = { it.id }) { log ->
             val card = remember(log.cardJson) { log.cardJson?.let { runCatching { cardFromJson(it) }.getOrNull() } }
