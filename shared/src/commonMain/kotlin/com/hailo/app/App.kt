@@ -1,6 +1,15 @@
 package com.hailo.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.hailo.app.data.DiscoveredPeer
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -27,20 +36,23 @@ fun App(
     val vm = viewModel { HailoViewModel(db.dao(), scanner, exchanger) }
     val screen by vm.screen.collectAsState()
 
-    MaterialTheme {
-        Column(Modifier.fillMaxSize().safeContentPadding().padding(16.dp)) {
-            when (screen) {
-                Screen.Onboarding -> OnboardingScreen(vm)
-                Screen.EventJoin -> EventJoinScreen(vm)
-                Screen.Nearby -> NearbyScreen(vm, ensurePermissions)
-                Screen.Handshake -> HandshakeScreen(vm)
-                Screen.Saved -> SavedScreen(vm)
+    HailoTheme {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.safeContentPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("HAILO", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)
+
+                when (screen) {
+                    Screen.Onboarding -> OnboardingScreen(vm)
+                    Screen.EventJoin -> EventJoinScreen(vm)
+                    Screen.Nearby -> NearbyScreen(vm, ensurePermissions)
+                    Screen.Handshake -> HandshakeScreen(vm)
+                    Screen.Saved -> SavedScreen(vm)
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(vm: HailoViewModel) {
     val user by vm.user.collectAsState()
@@ -54,7 +66,16 @@ fun OnboardingScreen(vm: HailoViewModel) {
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Create your profile", style = MaterialTheme.typography.headlineSmall)
+        Text("Make your card.", style = MaterialTheme.typography.headlineMedium)
+        Text("Built to make your network grow.")
+        var style by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
+        Badge(name.ifBlank { "Your name" }, role, Skills.names(skillMask), CardStyle.valueOf(style))
+        Text("Preview color", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CardStyle.entries.forEach { choice ->
+                FilterChip(selected = style == choice.name, onClick = { style = choice.name }, label = { Text(choice.name) })
+            }
+        }
         OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(role, { role = it }, label = { Text("Course or role") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(link, { link = it }, label = { Text("LinkedIn / GitHub") }, modifier = Modifier.fillMaxWidth())
@@ -80,51 +101,104 @@ fun OnboardingScreen(vm: HailoViewModel) {
 @Composable
 fun EventJoinScreen(vm: HailoViewModel) {
     var code by remember { mutableStateOf("CICS-2026") }
-    Text("Join an event", style = MaterialTheme.typography.headlineSmall)
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Badge("Event invitation", "Use the same code as the people you want to meet.", emptyList())
+    Text("Join your event.", style = MaterialTheme.typography.headlineSmall)
     OutlinedTextField(code, { code = it }, label = { Text("Event code") })
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { vm.joinEvent(code) }) { Text("Join") }
+        Button(enabled = code.isNotBlank(), onClick = { vm.joinEvent(code.trim()) }) { Text("Join") }
         OutlinedButton(onClick = { vm.editProfile() }) { Text("Edit profile") }
+    }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
     val peers by vm.peers.collectAsState()
     val running by vm.running.collectAsState()
     val bleStatus by vm.bleStatus.collectAsState()
     val rejected by vm.rejected.collectAsState()
-    Text("Nearby (${peers.size})", style = MaterialTheme.typography.headlineSmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { if (running) vm.stop() else ensurePermissions { vm.start() } }) {
-            Text(if (running) "Stop" else "Start")
-        }
-        OutlinedButton(onClick = { vm.simulatePeer() }) { Text("Simulate peer") }
-        OutlinedButton(onClick = { vm.simulateExchange() }) { Text("Simulate exchange") }
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { vm.clearPeers() }) { Text("Clear list") }
-        OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("Saved") }
-        OutlinedButton(onClick = { vm.editProfile() }) { Text("Edit profile") }
-    }
-    Text("Me: #${vm.myIdTail}", style = MaterialTheme.typography.bodySmall)
-    Text(
-        "BLE: advertising=${bleStatus.advertising} | scan=${bleStatus.scanning} | packets=${bleStatus.packetsSeen}",
-        style = MaterialTheme.typography.bodySmall
-    )
-    Text("Rejected: $rejected", style = MaterialTheme.typography.bodySmall)
-    LazyColumn {
-        items(peers) { p ->
-            ListItem(
-                headlineContent = {
-                    Text("${Skills.names(p.skillMask).joinToString()} • #${p.userShortId.toString().takeLast(4)}")
-                },
-                supportingContent = { Text("RSSI ${p.rssi} dBm" + if (p.interested) " • interested" else "") },
-                trailingContent = {
-                    TextButton(onClick = { vm.markInterested(p.userShortId) }) { Text("Interested") }
+
+    var toolsOpen by rememberSaveable { mutableStateOf(false) }
+    var radar by rememberSaveable { mutableStateOf(true) }
+    val exchange by vm.exchangeState.collectAsState()
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Text("Nearby", style = MaterialTheme.typography.headlineMedium)
+            Text("${peers.size} peers · " + if (running) "Discovery active" else "Discovery paused")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { if (running) vm.stop() else ensurePermissions { vm.start() } }) {
+                    Text(if (running) "Stop discovery" else "Start discovery")
                 }
-            )
+                OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("Connections") }
+                TextButton(onClick = vm::editProfile) { Text("My profile") }
+                TextButton(onClick = { toolsOpen = !toolsOpen }) { Text("Demo tools") }
+            }
+        }
+        if (toolsOpen) item {
+            Text("Me #${vm.myIdTail} · advertising ${bleStatus.advertising} · scanning ${bleStatus.scanning}")
+            Text("Packets ${bleStatus.packetsSeen} · rejected $rejected")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { vm.simulatePeer() }) { Text("Simulate peer") }
+                TextButton(onClick = { vm.simulateExchange() }) { Text("Simulate exchange") }
+                TextButton(onClick = { vm.clearPeers() }) { Text("Clear list") }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(radar, { radar = true }, { Text("Radar") })
+                FilterChip(!radar, { radar = false }, { Text("List") })
+            }
+            if (radar) SignalRadar(peers)
+            Text("Choose Interested to share your card if the other person agrees too.")
+            when (val state = exchange) {
+                is ExchangeState.Waiting -> Text("Waiting for #${state.peerId.toString().takeLast(4)}")
+                is ExchangeState.Failed -> Text("Exchange interrupted · ${state.reason}")
+                else -> Unit
+            }
+            if (peers.isEmpty()) Text(if (running) "Nobody nearby yet" else "Start discovery to find event peers.")
+        }
+        items(peers, key = { it.userShortId }) { peer ->
+            val connect = { vm.markInterested(peer.userShortId); Unit }
+            Card(Modifier.fillMaxWidth().pointerInput(peer.userShortId, peer.interested) {
+                var distance = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onDragEnd = { if (distance > 72.dp.toPx() && !peer.interested) connect() }
+                ) { _, dx -> distance += dx }
+            }) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("#${peer.userShortId.toString().takeLast(4)} · ${signalLabel(peer)}", style = MaterialTheme.typography.titleMedium)
+                    Text(Skills.names(peer.skillMask).joinToString(" · ").ifEmpty { "No skills listed" })
+                    TextButton(onClick = connect, enabled = !peer.interested) {
+                        Text(if (peer.interested) "Interest sent" else "Interested")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun signalLabel(peer: DiscoveredPeer) = when {
+    peer.lastSeen == 0L -> "Demo peer"
+    peer.rssi >= -55 -> "Very close"
+    peer.rssi >= -69 -> "Near"
+    else -> "Far"
+}
+
+@Composable
+private fun SignalRadar(peers: List<DiscoveredPeer>) {
+    val rings = MaterialTheme.colorScheme.outline
+    val signal = MaterialTheme.colorScheme.secondary
+    val me = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxWidth().height(168.dp)) {
+        val radius = size.minDimension * .44f
+        for (i in 1..3) drawCircle(rings, radius * i / 3, style = Stroke(1.dp.toPx()))
+        drawCircle(me, 5.dp.toPx())
+        for (peer in peers) {
+            val angle = (peer.userShortId % 360) * kotlin.math.PI / 180
+            val range = when (signalLabel(peer)) { "Very close" -> .26f; "Near" -> .58f; else -> .92f }
+            drawCircle(signal, 4.dp.toPx(), center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (radius * range))
         }
     }
 }
@@ -132,52 +206,48 @@ fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
 @Composable
 fun HandshakeScreen(vm: HailoViewModel) {
     val state by vm.exchangeState.collectAsState()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Handshake & card exchange", style = MaterialTheme.typography.headlineSmall)
-        when (val s = state) {
-            ExchangeState.Idle -> Text("Idle")
-            is ExchangeState.Waiting -> Text("Waiting for #${s.peerId.toString().takeLast(4)} to tap Interested")
-            is ExchangeState.Connecting -> Text("Connecting...")
-            is ExchangeState.Failed -> Text("Failed: ${s.reason}")
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when (val current = state) {
+            ExchangeState.Idle -> Text("Ready for an introduction")
+            is ExchangeState.Waiting -> {
+                Text("Waiting for #${current.peerId.toString().takeLast(4)}")
+                LinearProgressIndicator()
+            }
+            is ExchangeState.Connecting -> {
+                Text("Connecting to #${current.peerId.toString().takeLast(4)}…")
+                LinearProgressIndicator()
+            }
+            is ExchangeState.Failed -> {
+                Text("Exchange interrupted")
+                Text(current.reason)
+                Text("NFC fallback · planned", style = MaterialTheme.typography.labelMedium)
+            }
             is ExchangeState.Done -> {
-                Text(s.card.fullName, style = MaterialTheme.typography.titleMedium)
-                if (s.card.courseOrRole.isNotBlank()) Text(s.card.courseOrRole)
-                if (s.card.skills.isNotEmpty()) Text("Skills: ${s.card.skills.joinToString()}")
-                if (s.card.socialLink.isNotBlank()) Text("Link: ${s.card.socialLink}")
-                if (s.card.bio.isNotBlank()) Text("Bio: ${s.card.bio}")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
-                    OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("View saved") }
-                }
+                Text("Connected!", style = MaterialTheme.typography.headlineMedium)
+                ReceivedProfile(current.card)
+                Text("Connection saved on this phone.")
+                Button(onClick = { vm.go(Screen.Saved) }) { Text("View connections") }
             }
         }
-        if (state !is ExchangeState.Done) {
-            Button(onClick = { vm.go(Screen.Nearby) }) { Text("Back") }
-        }
+        OutlinedButton(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
     }
 }
 
 @Composable
 fun SavedScreen(vm: HailoViewModel) {
     val logs by vm.logs.collectAsState()
-    Text("Saved cards (${logs.size})", style = MaterialTheme.typography.headlineSmall)
-    Button(onClick = {}, enabled = false) { Text("Sync now (stub)") }
-    Button(onClick = { vm.go(Screen.Nearby) }) { Text("Back") }
-    LazyColumn {
-        items(logs) { log ->
-            val card = remember(log.cardJson) {
-                log.cardJson?.let { runCatching { cardFromJson(it) }.getOrNull() }
-            }
-            if (card != null) {
-                ListItem(
-                    headlineContent = { Text(card.fullName) },
-                    supportingContent = {
-                        Text(listOf(card.courseOrRole, card.skills.joinToString()).filter { it.isNotBlank() }.joinToString(" • "))
-                    }
-                )
-            } else {
-                ListItem(headlineContent = { Text("Peer ${log.peerShortId}") })
-            }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Text("Connections", style = MaterialTheme.typography.headlineMedium)
+            Text("Saved on this phone · ${logs.size}")
+            Button(onClick = {}, enabled = false) { Text("Sync now") }
+            OutlinedButton(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
+            if (logs.isEmpty()) Text("Your first introduction will appear here after you both share cards.")
+        }
+        items(logs, key = { it.id }) { log ->
+            val card = remember(log.cardJson) { log.cardJson?.let { runCatching { cardFromJson(it) }.getOrNull() } }
+            if (card == null) Text("Peer #${log.peerShortId.toString().takeLast(4)}")
+            else ReceivedProfile(card)
         }
     }
 }
