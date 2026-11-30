@@ -35,19 +35,71 @@ fun App(
 ) {
     val vm = viewModel { HailoViewModel(db.dao(), scanner, exchanger) }
     val screen by vm.screen.collectAsState()
+    val bleStatus by vm.bleStatus.collectAsState()
+    val rejected by vm.rejected.collectAsState()
+    val exchangeState by vm.exchangeState.collectAsState()
+
+    var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
+
+    LaunchedEffect(exchangeState) {
+        if (exchangeState is ExchangeState.Connecting || exchangeState is ExchangeState.Done) {
+            previewExchange = null
+        }
+    }
 
     HailoTheme {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.safeContentPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("HAILO", modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)
+                HailoTopBar(onOpenDemoTools = { demoSheetOpen = true })
 
-                when (screen) {
-                    Screen.Onboarding -> OnboardingScreen(vm)
-                    Screen.EventJoin -> EventJoinScreen(vm)
-                    Screen.Nearby -> NearbyScreen(vm, ensurePermissions)
-                    Screen.Handshake -> HandshakeScreen(vm)
-                    Screen.Saved -> SavedScreen(vm)
+                val activePreview = previewExchange
+                if (activePreview != null) {
+                    HandshakeScreen(
+                        vm = vm,
+                        previewState = activePreview,
+                        onDismissPreview = { previewExchange = null },
+                    )
+                } else {
+                    when (screen) {
+                        Screen.Onboarding -> OnboardingScreen(vm)
+                        Screen.EventJoin -> EventJoinScreen(vm)
+                        Screen.Nearby -> NearbyScreen(vm, ensurePermissions)
+                        Screen.Handshake -> HandshakeScreen(vm)
+                        Screen.Saved -> SavedScreen(vm)
+                    }
                 }
+            }
+
+            if (demoSheetOpen) {
+                DemoToolsSheet(
+                    myIdTail = vm.myIdTail,
+                    bleStatus = bleStatus,
+                    rejected = rejected,
+                    activePreview = previewExchange,
+                    onSimulatePeer = {
+                        vm.simulatePeer()
+                        demoSheetOpen = false
+                    },
+                    onSimulateExchange = {
+                        previewExchange = null
+                        demoSheetOpen = false
+                        vm.simulateExchange()
+                    },
+                    onClearPeers = {
+                        vm.clearPeers()
+                        demoSheetOpen = false
+                    },
+                    onPreviewHandshake = { state ->
+                        previewExchange = state
+                        demoSheetOpen = false
+                    },
+                    onClearPreview = {
+                        previewExchange = null
+                        demoSheetOpen = false
+                    },
+                    onDismiss = { demoSheetOpen = false },
+                )
             }
         }
     }
@@ -116,10 +168,7 @@ fun EventJoinScreen(vm: HailoViewModel) {
 fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
     val peers by vm.peers.collectAsState()
     val running by vm.running.collectAsState()
-    val bleStatus by vm.bleStatus.collectAsState()
-    val rejected by vm.rejected.collectAsState()
 
-    var toolsOpen by rememberSaveable { mutableStateOf(false) }
     var radar by rememberSaveable { mutableStateOf(true) }
     val exchange by vm.exchangeState.collectAsState()
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -132,16 +181,6 @@ fun NearbyScreen(vm: HailoViewModel, ensurePermissions: (() -> Unit) -> Unit) {
                 }
                 OutlinedButton(onClick = { vm.go(Screen.Saved) }) { Text("Connections") }
                 TextButton(onClick = vm::editProfile) { Text("My profile") }
-                TextButton(onClick = { toolsOpen = !toolsOpen }) { Text("Demo tools") }
-            }
-        }
-        if (toolsOpen) item {
-            Text("Me #${vm.myIdTail} · advertising ${bleStatus.advertising} · scanning ${bleStatus.scanning}")
-            Text("Packets ${bleStatus.packetsSeen} · rejected $rejected")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { vm.simulatePeer() }) { Text("Simulate peer") }
-                TextButton(onClick = { vm.simulateExchange() }) { Text("Simulate exchange") }
-                TextButton(onClick = { vm.clearPeers() }) { Text("Clear list") }
             }
         }
         item {
@@ -204,10 +243,21 @@ private fun SignalRadar(peers: List<DiscoveredPeer>) {
 }
 
 @Composable
-fun HandshakeScreen(vm: HailoViewModel) {
+fun HandshakeScreen(
+    vm: HailoViewModel,
+    previewState: ExchangeState? = null,
+    onDismissPreview: (() -> Unit)? = null,
+) {
     val state by vm.exchangeState.collectAsState()
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        when (val current = state) {
+        if (previewState != null) {
+            Text(
+                text = "UI preview (local state only)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        when (val current = previewState ?: state) {
             ExchangeState.Idle -> Text("Ready for an introduction")
             is ExchangeState.Waiting -> {
                 Text("Waiting for #${current.peerId.toString().takeLast(4)}")
@@ -229,7 +279,9 @@ fun HandshakeScreen(vm: HailoViewModel) {
                 Button(onClick = { vm.go(Screen.Saved) }) { Text("View connections") }
             }
         }
-        OutlinedButton(onClick = { vm.go(Screen.Nearby) }) { Text("Back to nearby") }
+        OutlinedButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
+            Text("Back to nearby")
+        }
     }
 }
 
