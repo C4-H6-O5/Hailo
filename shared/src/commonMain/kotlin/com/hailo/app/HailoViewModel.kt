@@ -28,7 +28,11 @@ class HailoViewModel(
     private val _screen = MutableStateFlow(Screen.Onboarding)
     val screen: StateFlow<Screen> = _screen
     fun go(s: Screen) {
-        if (s != Screen.Handshake) _demoExchange.value = null
+        if (_screen.value == Screen.Handshake && s != Screen.Handshake) {
+            _demoExchange.value = null
+            exchanger.cancelActive()
+            if (_running.value) scanner.setScanPaused(false)
+        }
         _screen.value = s
     }
 
@@ -41,6 +45,7 @@ class HailoViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val bleStatus: StateFlow<BleStatus> = scanner.status
+    val exchangeDebug: StateFlow<String> = exchanger.debugInfo
 
     private val _demoExchange = MutableStateFlow<ExchangeState?>(null)
     val exchangeState: StateFlow<ExchangeState> = combine(_demoExchange, exchanger.state) { demo, real ->
@@ -72,8 +77,16 @@ class HailoViewModel(
         }
         viewModelScope.launch {
             exchangeState.collect { state ->
-                if (state is ExchangeState.Connecting || state is ExchangeState.Done) {
-                    go(Screen.Handshake)
+                if (_running.value) {
+                    val activeHandshake = state is ExchangeState.Waiting || state is ExchangeState.Connecting
+                    scanner.setScanPaused(activeHandshake)
+                }
+                if (state is ExchangeState.Waiting ||
+                    state is ExchangeState.Connecting ||
+                    state is ExchangeState.Done ||
+                    state is ExchangeState.Failed
+                ) {
+                    _screen.value = Screen.Handshake
                 }
             }
         }
@@ -114,6 +127,11 @@ class HailoViewModel(
                 println("Hailo rejected: rssi=${hit.rssi} event=${hit.packet.eventHash} mine=${eventHash.value}")
             }
         }
+        wireExchanger()
+        _running.value = true
+    }
+
+    private fun wireExchanger() {
         exchanger.start(
             myId = myId,
             myCard = {
@@ -146,7 +164,6 @@ class HailoViewModel(
                 }
             },
         )
-        _running.value = true
     }
 
     fun stop() {
@@ -159,7 +176,13 @@ class HailoViewModel(
     fun markInterested(id: Long) = viewModelScope.launch {
         _demoExchange.value = null
         dao.markInterested(id)
+        if (_running.value) {
+            scanner.setScanPaused(true)
+        } else {
+            wireExchanger()
+        }
         exchanger.connectTo(id)
+        _screen.value = Screen.Handshake
     }
 
     fun clearPeers() = viewModelScope.launch { dao.clearPeers(eventHash.value) }

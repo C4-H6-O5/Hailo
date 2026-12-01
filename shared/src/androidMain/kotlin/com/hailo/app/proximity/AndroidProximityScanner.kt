@@ -13,8 +13,12 @@ import kotlinx.coroutines.flow.update
 @SuppressLint("MissingPermission") // permissions are requested in MainActivity
 class AndroidProximityScanner(context: Context) : ProximityScanner {
 
-    private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val adapter = context.applicationContext.getSystemService(BluetoothManager::class.java)?.adapter
     private var scanCallback: ScanCallback? = null
+    private var activeScanSettings: ScanSettings? = null
+    private var activeAdvertiseSettings: AdvertiseSettings? = null
+    private var activeAdvertiseData: AdvertiseData? = null
+    private var scanPaused = false
 
     private val _status = MutableStateFlow(BleStatus())
     override val status: StateFlow<BleStatus> = _status
@@ -31,6 +35,7 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
     }
 
     override fun start(myPacket: BlePacket, onHit: (ScanHit) -> Unit) {
+        scanPaused = false
         _status.update { it.copy(packetsSeen = 0) }
         val advertiser = adapter?.bluetoothLeAdvertiser
         val scanner = adapter?.bluetoothLeScanner
@@ -46,9 +51,8 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             return
         }
 
-        // Test-friendly settings. Switch to battery-aware modes later.
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .setConnectable(false)
             .build()
@@ -57,13 +61,16 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             .setIncludeTxPowerLevel(false)
             .addManufacturerData(COMPANY_ID, myPacket.toBytes())
             .build()
+        activeAdvertiseSettings = settings
+        activeAdvertiseData = data
         advertiser.startAdvertising(settings, data, advertiseCallback)
 
         // No hardware filter: some chips handle empty-payload filters badly.
         // We filter by manufacturer ID in the callback instead.
         val scanSettings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
             .build()
+        activeScanSettings = scanSettings
         scanCallback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val bytes = result.scanRecord?.getManufacturerSpecificData(COMPANY_ID) ?: return
@@ -83,7 +90,34 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
         Log.d(TAG, "Scan started")
     }
 
+    override fun setScanPaused(paused: Boolean) {
+        if (scanPaused == paused) return
+        val cb = scanCallback ?: return
+        val scanner = adapter?.bluetoothLeScanner ?: return
+        val advertiser = adapter.bluetoothLeAdvertiser
+        scanPaused = paused
+        if (paused) {
+            runCatching { scanner.stopScan(cb) }
+            runCatching { advertiser?.stopAdvertising(advertiseCallback) }
+            _status.update { it.copy(advertising = "paused", scanning = "paused (handshake)") }
+            Log.d(TAG, "BLE scan+advertise paused for Nearby handshake")
+        } else if (adapter.isEnabled) {
+            val advSettings = activeAdvertiseSettings
+            val advData = activeAdvertiseData
+            if (advertiser != null && advSettings != null && advData != null) {
+                runCatching { advertiser.startAdvertising(advSettings, advData, advertiseCallback) }
+            }
+            activeScanSettings?.let { runCatching { scanner.startScan(null, it, cb) } }
+            _status.update { it.copy(scanning = "ok") }
+            Log.d(TAG, "BLE scan+advertise resumed")
+        }
+    }
+
     override fun stop() {
+        scanPaused = false
+        activeScanSettings = null
+        activeAdvertiseSettings = null
+        activeAdvertiseData = null
         adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
         scanCallback?.let { adapter?.bluetoothLeScanner?.stopScan(it) }
         scanCallback = null

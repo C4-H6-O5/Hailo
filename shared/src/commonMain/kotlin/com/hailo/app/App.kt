@@ -92,7 +92,11 @@ fun App(
     }
 
     LaunchedEffect(exchangeState) {
-        if (exchangeState is ExchangeState.Connecting || exchangeState is ExchangeState.Done) {
+        if (exchangeState is ExchangeState.Waiting ||
+            exchangeState is ExchangeState.Connecting ||
+            exchangeState is ExchangeState.Done ||
+            exchangeState is ExchangeState.Failed
+        ) {
             previewExchange = null
         }
     }
@@ -1103,6 +1107,7 @@ fun HandshakeScreen(
     onDismissPreview: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
+    val exchangeDebug by vm.exchangeDebug.collectAsState()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1143,6 +1148,13 @@ fun HandshakeScreen(
                     Text("View connections", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
+        if (previewState == null && state !is ExchangeState.Done) {
+            Text(
+                text = "Nearby: $exchangeDebug",
+                style = MaterialTheme.typography.bodySmall,
+                color = HailoColors.SupportingText,
+            )
         }
         HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
             ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 class IosCardExchanger : CardExchanger {
     override val state: StateFlow<ExchangeState> = MutableStateFlow(ExchangeState.Idle)
+    override val debugInfo: StateFlow<String> = MutableStateFlow("n/a")
 
     override fun start(
         myId: Long,
@@ -15,6 +16,8 @@ class IosCardExchanger : CardExchanger {
     ) {}
 
     override fun connectTo(peerId: Long) {}
+
+    override fun cancelActive() {}
 
     override fun stop() {}
 }

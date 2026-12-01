@@ -14,5 +14,6 @@ data class BleStatus(
 interface ProximityScanner {
     val status: StateFlow<BleStatus>
     fun start(myPacket: BlePacket, onHit: (ScanHit) -> Unit)
+    fun setScanPaused(paused: Boolean) {}
     fun stop()
 }

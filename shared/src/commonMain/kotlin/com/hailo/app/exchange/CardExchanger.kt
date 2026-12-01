@@ -13,6 +13,7 @@ sealed interface ExchangeState {
 
 interface CardExchanger {
     val state: StateFlow<ExchangeState>
+    val debugInfo: StateFlow<String>
     fun start(
         myId: Long,
         myCard: suspend () -> CardPayload,
@@ -20,5 +21,6 @@ interface CardExchanger {
         onCardReceived: suspend (card: CardPayload, receivedAtMs: Long) -> Unit,
     )
     fun connectTo(peerId: Long)   // called when the user taps Interested
+    fun cancelActive()            // called when leaving Handshake without stopping BLE session
     fun stop()
 }
