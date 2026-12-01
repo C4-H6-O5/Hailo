@@ -2,7 +2,6 @@ package com.hailo.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,11 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +32,7 @@ import com.hailo.app.exchange.ExchangeState
 import com.hailo.app.model.Skills
 import com.hailo.app.model.cardFromJson
 import com.hailo.app.proximity.ProximityScanner
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -76,14 +76,17 @@ fun App(
     var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
     val myCardStyle = CardStyle.entries.firstOrNull { it.name == myCardStyleName } ?: CardStyle.Black
 
-    // UI-only direct-to-Nearby state until backend routes saveProfile()/init directly to Screen.Nearby.
+    // UI-only direct-to-Nearby + two-state Nearby (before joining / active event) without editing HailoViewModel.
     var currentEventCode by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
+    var hasJoinedEvent by rememberSaveable { mutableStateOf(false) }
     var manualEventJoin by rememberSaveable { mutableStateOf(false) }
+    var pendingSimulatePeer by remember { mutableStateOf(false) }
 
     // Single call site for vm.joinEvent(...) so adding offerMask/lookingMask in the next PR touches one line.
     val joinEvent: (String) -> Unit = { rawCode ->
         val clean = rawCode.trim().ifBlank { DEFAULT_EVENT_CODE }
         currentEventCode = clean
+        hasJoinedEvent = true
         manualEventJoin = false
         vm.joinEvent(clean)
     }
@@ -97,7 +100,22 @@ fun App(
     LaunchedEffect(screen, manualEventJoin) {
         if (screen == Screen.EventJoin && !manualEventJoin) {
             previewLogin = false
-            joinEvent(currentEventCode)
+            if (hasJoinedEvent) {
+                joinEvent(currentEventCode)
+            } else {
+                vm.go(Screen.Nearby)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingSimulatePeer) {
+        if (pendingSimulatePeer) {
+            if (!hasJoinedEvent) {
+                joinEvent(currentEventCode)
+                delay(150)
+            }
+            vm.simulatePeer()
+            pendingSimulatePeer = false
         }
     }
 
@@ -180,6 +198,7 @@ fun App(
                         }
                         Screen.Nearby -> NearbyScreen(
                             vm = vm,
+                            hasJoinedEvent = hasJoinedEvent,
                             eventCode = currentEventCode,
                             onOpenJoinEvent = {
                                 manualEventJoin = true
@@ -207,10 +226,13 @@ fun App(
                         demoSheetOpen = false
                     },
                     onSimulatePeer = {
-                        vm.simulatePeer()
+                        previewLogin = false
+                        previewExchange = null
                         demoSheetOpen = false
+                        pendingSimulatePeer = true
                     },
                     onSimulateExchange = {
+                        previewLogin = false
                         previewExchange = null
                         demoSheetOpen = false
                         vm.simulateExchange()
@@ -764,15 +786,94 @@ fun EventJoinScreen(
 @Composable
 fun NearbyScreen(
     vm: HailoViewModel,
+    hasJoinedEvent: Boolean = true,
     eventCode: String = DEFAULT_EVENT_CODE,
     onOpenJoinEvent: () -> Unit = {},
     ensurePermissions: (() -> Unit) -> Unit,
 ) {
     val peers by vm.peers.collectAsState()
     val running by vm.running.collectAsState()
+    val exchange by vm.exchangeState.collectAsState()
 
     var radar by rememberSaveable { mutableStateOf(true) }
-    val exchange by vm.exchangeState.collectAsState()
+
+    if (!hasJoinedEvent) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = HailoSpacing.Xl),
+            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Nearby", style = MaterialTheme.typography.headlineLarge)
+                Text("No event selected", style = MaterialTheme.typography.bodySmall)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(HailoRadii.Card),
+                color = HailoColors.Surface,
+                border = BorderStroke(1.dp, HailoColors.Outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = HailoSpacing.Md),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "EVENT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HailoColors.SupportingText,
+                        )
+                        Text(
+                            text = "At an event?",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    HailoStatusPill(
+                        text = "Join event",
+                        containerColor = HailoColors.SelectedContainer,
+                        contentColor = HailoColors.PrimaryAction,
+                        borderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
+                        onClick = onOpenJoinEvent,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 56.dp, bottom = 24.dp, start = HailoSpacing.Lg, end = HailoSpacing.Lg),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                RadarIcon(
+                    color = HailoColors.SupportingText,
+                    modifier = Modifier.size(34.dp),
+                )
+                Spacer(Modifier.height(HailoSpacing.Xs))
+                Text(
+                    text = "Meet people at your event",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Join with an event code whenever you’re ready.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        return
+    }
+
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
         contentPadding = PaddingValues(bottom = HailoSpacing.Xl),
@@ -822,60 +923,142 @@ fun NearbyScreen(
                             )
                         }
                         HailoStatusPill(
-                            text = "Join event",
+                            text = "View event",
                             containerColor = HailoColors.SelectedContainer,
                             contentColor = HailoColors.PrimaryAction,
                             borderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
-                            leadingIcon = {
-                                EventTicketIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(14.dp))
-                            },
                             onClick = onOpenJoinEvent,
                         )
                     }
                 }
 
-                HailoPrimaryButton(
-                    onClick = { if (running) vm.stop() else ensurePermissions { vm.start() } },
-                ) {
-                    Text(
-                        text = if (running) "Stop discovery" else "Start discovery",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(radar, { radar = true }, { Text("Radar") })
-                FilterChip(!radar, { radar = false }, { Text("List") })
-            }
-            if (radar) SignalRadar(peers)
-            Text("Choose Interested to share your card if the other person agrees too.")
-            when (val state = exchange) {
-                is ExchangeState.Waiting -> Text("Waiting for #${state.peerId.toString().takeLast(4)}")
-                is ExchangeState.Failed -> Text("Exchange interrupted · ${state.reason}")
-                else -> Unit
-            }
-            if (peers.isEmpty()) Text(if (running) "Nobody nearby yet" else "Start discovery to find event peers.")
-        }
-        items(peers, key = { it.userShortId }) { peer ->
-            val connect = { vm.markInterested(peer.userShortId); Unit }
-            Card(Modifier.fillMaxWidth().pointerInput(peer.userShortId, peer.interested) {
-                var distance = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { distance = 0f },
-                    onDragEnd = { if (distance > 72.dp.toPx() && !peer.interested) connect() }
-                ) { _, dx -> distance += dx }
-            }) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("#${peer.userShortId.toString().takeLast(4)} · ${signalLabel(peer)}", style = MaterialTheme.typography.titleMedium)
-                    Text(Skills.names(peer.skillMask).joinToString(" · ").ifEmpty { "No skills listed" })
-                    TextButton(onClick = connect, enabled = !peer.interested) {
-                        Text(if (peer.interested) "Interest sent" else "Interested")
+                if (running) {
+                    HailoSecondaryButton(onClick = { vm.stop() }) {
+                        Text(
+                            text = "Stop discovery",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                } else {
+                    HailoPrimaryButton(onClick = { ensurePermissions { vm.start() } }) {
+                        Text(
+                            text = "Start discovery",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
+                    FilterChip(
+                        selected = radar,
+                        onClick = { radar = true },
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = HailoColors.Surface,
+                            labelColor = HailoColors.SupportingText,
+                            selectedContainerColor = HailoColors.VerifiedContainer,
+                            selectedLabelColor = HailoColors.ActiveConnection,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = radar,
+                            borderColor = HailoColors.Outline,
+                            selectedBorderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                        ),
+                        label = { Text("Radar", style = MaterialTheme.typography.labelMedium) },
+                    )
+                    FilterChip(
+                        selected = !radar,
+                        onClick = { radar = false },
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = HailoColors.Surface,
+                            labelColor = HailoColors.SupportingText,
+                            selectedContainerColor = HailoColors.VerifiedContainer,
+                            selectedLabelColor = HailoColors.ActiveConnection,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = !radar,
+                            borderColor = HailoColors.Outline,
+                            selectedBorderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                        ),
+                        label = { Text("List", style = MaterialTheme.typography.labelMedium) },
+                    )
+                }
+
+                if (radar) {
+                    SignalRadar(peers)
+                }
+
+                Text(
+                    text = "Choose Interested to share your card if the other person agrees too.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.PrimaryText,
+                )
+
+                when (val state = exchange) {
+                    is ExchangeState.Waiting -> {
+                        HailoStatusPill(
+                            text = "Waiting for #${state.peerId.toString().takeLast(4)} to tap Interested",
+                            containerColor = HailoColors.SelectedContainer,
+                            contentColor = HailoColors.OnSelectedContainer,
+                            borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                        )
+                    }
+                    is ExchangeState.Failed -> {
+                        HailoStatusPill(
+                            text = "Exchange interrupted · ${state.reason}",
+                            containerColor = HailoColors.Surface,
+                            contentColor = HailoColors.PrimaryText,
+                            borderColor = HailoColors.Outline,
+                        )
+                    }
+                    else -> Unit
+                }
+
+                if (peers.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(HailoRadii.Card),
+                        color = HailoColors.Surface,
+                        border = BorderStroke(1.dp, HailoColors.Outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(HailoSpacing.Lg),
+                            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs),
+                        ) {
+                            Text(
+                                text = if (running) "Nobody nearby yet" else "Ready to meet people?",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (running) {
+                                    "Leave discovery on while other attendees join this event."
+                                } else {
+                                    "Start discovery when you’re ready to share your skill tags with others here."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        items(peers, key = { it.userShortId }) { peer ->
+            PeerListCard(
+                shortId = peer.userShortId.toString().takeLast(4),
+                signalLabel = signalLabel(peer),
+                skills = Skills.names(peer.skillMask),
+                interested = peer.interested,
+                onInterested = { vm.markInterested(peer.userShortId) },
+            )
         }
     }
 }
@@ -889,17 +1072,26 @@ private fun signalLabel(peer: DiscoveredPeer) = when {
 
 @Composable
 private fun SignalRadar(peers: List<DiscoveredPeer>) {
-    val rings = MaterialTheme.colorScheme.outline
-    val signal = MaterialTheme.colorScheme.secondary
-    val me = MaterialTheme.colorScheme.primary
+    val rings = HailoColors.Outline.copy(alpha = 0.75f)
+    val signal = HailoColors.ActiveConnection
+    val me = HailoColors.PrimaryAction
     Canvas(Modifier.fillMaxWidth().height(168.dp)) {
-        val radius = size.minDimension * .44f
-        for (i in 1..3) drawCircle(rings, radius * i / 3, style = Stroke(1.dp.toPx()))
+        val radius = size.minDimension * 0.44f
+        for (i in 1..3) {
+            drawCircle(rings, radius * i / 3f, style = Stroke(1.dp.toPx()))
+        }
+        drawCircle(me.copy(alpha = 0.22f), 11.dp.toPx())
         drawCircle(me, 5.dp.toPx())
         for (peer in peers) {
-            val angle = (peer.userShortId % 360) * kotlin.math.PI / 180
-            val range = when (signalLabel(peer)) { "Very close" -> .26f; "Near" -> .58f; else -> .92f }
-            drawCircle(signal, 4.dp.toPx(), center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (radius * range))
+            val angle = (peer.userShortId % 360) * kotlin.math.PI / 180.0
+            val range = when (signalLabel(peer)) {
+                "Very close" -> 0.26f
+                "Near" -> 0.58f
+                else -> 0.88f
+            }
+            val pos = center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (radius * range)
+            drawCircle(signal.copy(alpha = 0.25f), 8.dp.toPx(), pos)
+            drawCircle(signal, 4.dp.toPx(), pos)
         }
     }
 }

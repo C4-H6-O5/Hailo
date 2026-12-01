@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +33,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
@@ -719,6 +723,112 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
                     style = CardStyle.Black,
                     modifier = Modifier.height(24.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PeerListCard(
+    shortId: String,
+    signalLabel: String,
+    skills: List<String>,
+    interested: Boolean,
+    onInterested: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(HailoRadii.Card)
+
+    Surface(
+        shape = shape,
+        color = HailoColors.Surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (interested) HailoColors.PrimaryAction.copy(alpha = 0.45f) else HailoColors.Outline,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(shortId, interested) {
+                var dragX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = 0f },
+                    onDragEnd = {
+                        if (dragX > 72.dp.toPx() && !interested) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onInterested()
+                        }
+                    },
+                ) { _, dx -> dragX += dx }
+            },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "#$shortId · $signalLabel",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
+                )
+                if (interested) {
+                    HailoStatusPill(
+                        text = "Interest sent",
+                        containerColor = HailoColors.SelectedContainer,
+                        contentColor = HailoColors.OnSelectedContainer,
+                        borderColor = HailoColors.PrimaryAction.copy(alpha = 0.4f),
+                    )
+                }
+            }
+
+            Text(
+                text = skills.joinToString(" · ").ifEmpty { "No skills listed" },
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (interested) "Waiting for mutual interest" else "Swipe right or tap Interested",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
+                )
+                OutlinedButton(
+                    onClick = onInterested,
+                    enabled = !interested,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (interested) HailoColors.DisabledContainer else HailoColors.SelectedContainer,
+                        contentColor = HailoColors.PrimaryAction,
+                        disabledContainerColor = HailoColors.DisabledContainer,
+                        disabledContentColor = HailoColors.DisabledContent,
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (interested) HailoColors.Outline.copy(alpha = 0.4f) else HailoColors.PrimaryAction.copy(alpha = 0.55f),
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (interested) "Interest sent" else "Interested",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
