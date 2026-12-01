@@ -667,6 +667,63 @@ internal fun ThemeModeToggle(
     }
 }
 
+@Composable
+internal fun AccountAccessHero(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(HailoRadii.Card)
+    val ringColor = HailoColors.Outline.copy(alpha = if (HailoColors.IsDark) 0.55f else 0.70f)
+    val glowColor = HailoColors.SelectedContainer.copy(alpha = if (HailoColors.IsDark) 0.50f else 0.45f)
+    val peerColor = HailoColors.ActiveConnection
+
+    Surface(
+        shape = shape,
+        color = HailoColors.Surface,
+        border = BorderStroke(1.dp, HailoColors.Outline),
+        modifier = modifier.fillMaxWidth().height(176.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val maxR = size.minDimension * 0.68f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor, Color.Transparent),
+                        center = center,
+                        radius = maxR * 0.9f,
+                    ),
+                    radius = maxR * 0.9f,
+                    center = center,
+                )
+                for (scale in listOf(0.34f, 0.62f, 0.92f)) {
+                    drawCircle(ringColor, maxR * scale, center, style = Stroke(1.dp.toPx()))
+                }
+                val peers = listOf(
+                    Offset(size.width * 0.19f, size.height * 0.66f),
+                    Offset(size.width * 0.34f, size.height * 0.25f),
+                    Offset(size.width * 0.74f, size.height * 0.72f),
+                    Offset(size.width * 0.84f, size.height * 0.31f),
+                )
+                for (p in peers) {
+                    drawLine(ringColor.copy(alpha = 0.55f), center, p, 1.dp.toPx())
+                    drawCircle(peerColor.copy(alpha = 0.22f), 8.dp.toPx(), p)
+                    drawCircle(peerColor, 3.5.dp.toPx(), p)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(HailoColors.SelectedContainer)
+                    .border(1.5.dp, HailoColors.PrimaryAction, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                HailoMarkLogo(
+                    style = CardStyle.Black,
+                    modifier = Modifier.height(24.dp),
+                )
+            }
+        }
+    }
+}
+
 // --- Shared Shell & UI Primitives ---
 
 @Composable
@@ -917,6 +974,7 @@ internal fun DemoToolsSheet(
     activePreview: ExchangeState?,
     isDarkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
+    onPreviewLogin: () -> Unit,
     onSimulatePeer: () -> Unit,
     onSimulateExchange: () -> Unit,
     onClearPeers: () -> Unit,
@@ -1026,6 +1084,12 @@ internal fun DemoToolsSheet(
                         Text("Exit UI preview", color = HailoColors.PrimaryAction)
                     }
                 }
+            }
+
+            HailoSecondaryButton(onClick = onPreviewLogin) {
+                PersonIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(HailoSpacing.Sm))
+                Text("Preview login screens", style = MaterialTheme.typography.labelLarge)
             }
 
             TextButton(

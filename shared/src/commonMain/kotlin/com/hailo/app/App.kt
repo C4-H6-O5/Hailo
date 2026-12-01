@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +35,20 @@ import com.hailo.app.model.cardFromJson
 import com.hailo.app.proximity.ProximityScanner
 import kotlin.math.cos
 import kotlin.math.sin
+
+private enum class AuthStep { Welcome, Login, SignUp, CardForm }
+
+private fun displayNameFromEmail(email: String): String {
+    val local = email.trim().substringBefore('@')
+        .replace('.', ' ')
+        .replace('_', ' ')
+        .replace('-', ' ')
+        .trim()
+    if (local.isBlank()) return "Attendee"
+    return local.split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
+}
 
 private const val DEFAULT_EVENT_CODE = "CICS-2026"
 
@@ -57,6 +72,7 @@ fun App(
 
     var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
     var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
+    var previewLogin by rememberSaveable { mutableStateOf(false) }
     var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
     val myCardStyle = CardStyle.entries.firstOrNull { it.name == myCardStyleName } ?: CardStyle.Black
 
@@ -80,6 +96,7 @@ fun App(
 
     LaunchedEffect(screen, manualEventJoin) {
         if (screen == Screen.EventJoin && !manualEventJoin) {
+            previewLogin = false
             joinEvent(currentEventCode)
         }
     }
@@ -89,8 +106,8 @@ fun App(
     val isDarkTheme = darkThemeOverride ?: systemDark
 
     val activePreview = previewExchange
-    val showBottomNav = activePreview == null && (screen == Screen.Nearby || screen == Screen.Saved)
-    val topStatusLabel = if (screen == Screen.Saved && activePreview == null) "On this phone" else "Offline"
+    val showBottomNav = activePreview == null && !previewLogin && (screen == Screen.Nearby || screen == Screen.Saved)
+    val topStatusLabel = if (screen == Screen.Saved && activePreview == null && !previewLogin) "On this phone" else "Offline"
 
     HailoTheme(darkTheme = isDarkTheme) {
         Scaffold(
@@ -123,6 +140,19 @@ fun App(
                         vm = vm,
                         previewState = activePreview,
                         onDismissPreview = { previewExchange = null },
+                    )
+                } else if (previewLogin) {
+                    OnboardingScreen(
+                        vm = vm,
+                        cardStyle = myCardStyle,
+                        onCardStyleChange = { myCardStyleName = it.name },
+                        isDarkTheme = isDarkTheme,
+                        onDarkThemeChange = { darkThemeOverride = it },
+                        forceAuthPreview = true,
+                        onBackToNearby = {
+                            previewLogin = false
+                            vm.go(Screen.Nearby)
+                        },
                     )
                 } else {
                     when (screen) {
@@ -171,6 +201,11 @@ fun App(
                     activePreview = previewExchange,
                     isDarkTheme = isDarkTheme,
                     onDarkThemeChange = { darkThemeOverride = it },
+                    onPreviewLogin = {
+                        previewExchange = null
+                        previewLogin = true
+                        demoSheetOpen = false
+                    },
                     onSimulatePeer = {
                         vm.simulatePeer()
                         demoSheetOpen = false
@@ -207,9 +242,21 @@ fun OnboardingScreen(
     onCardStyleChange: (CardStyle) -> Unit = {},
     isDarkTheme: Boolean = true,
     onDarkThemeChange: (Boolean) -> Unit = {},
+    forceAuthPreview: Boolean = false,
     onBackToNearby: () -> Unit = {},
 ) {
     val user by vm.user.collectAsState()
+    var stepName by rememberSaveable(user != null, forceAuthPreview) {
+        mutableStateOf(
+            if (forceAuthPreview || user == null) AuthStep.Welcome.name else AuthStep.CardForm.name
+        )
+    }
+    val step = AuthStep.entries.firstOrNull { it.name == stepName } ?: AuthStep.Welcome
+
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+
     var name by remember(user) { mutableStateOf(user?.fullName ?: "") }
     var role by remember(user) { mutableStateOf(user?.courseOrRole ?: "") }
     var link by remember(user) { mutableStateOf(user?.socialLink ?: "") }
@@ -220,6 +267,226 @@ fun OnboardingScreen(
     val fieldShape = RoundedCornerShape(HailoRadii.Field)
     val fieldColors = hailoTextFieldColors()
 
+    when (step) {
+        AuthStep.Welcome -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = HailoSpacing.Xl),
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Lg),
+            ) {
+                ScreenEyebrow(label = "ACCOUNT ACCESS")
+                AccountAccessHero()
+
+                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
+                    Text(
+                        text = "Welcome to Hailo.",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text(
+                        text = "Built to make your network grow.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                Spacer(Modifier.height(HailoSpacing.Sm))
+
+                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md)) {
+                    HailoPrimaryButton(onClick = { stepName = AuthStep.Login.name }) {
+                        ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(HailoSpacing.Sm))
+                        Text("Log in", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    HailoSecondaryButton(onClick = { stepName = AuthStep.SignUp.name }) {
+                        Text("Sign up", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                if (forceAuthPreview) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = onBackToNearby) {
+                            Text("Exit login preview", color = HailoColors.PrimaryAction, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        AuthStep.Login -> {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(bottom = HailoSpacing.Xl),
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+            ) {
+                ScreenEyebrow(label = "ACCOUNT ACCESS")
+
+                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
+                    Text(
+                        text = "Welcome back.",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text(
+                        text = "Log in to return to Nearby.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(HailoSpacing.Xs))
+
+                HailoPrimaryButton(
+                    enabled = email.isNotBlank() && password.isNotBlank(),
+                    onClick = {
+                        if (user != null) {
+                            onBackToNearby()
+                        } else {
+                            vm.saveProfile(
+                                displayNameFromEmail(email),
+                                "CS Student",
+                                "",
+                                "",
+                                Skills.KOTLIN,
+                            )
+                        }
+                    },
+                ) {
+                    ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(HailoSpacing.Sm))
+                    Text("Log in", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { stepName = AuthStep.SignUp.name }) {
+                        Text(
+                            text = "New to Hailo? Sign up",
+                            color = HailoColors.PrimaryAction,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        AuthStep.SignUp -> {
+            val passwordMismatch = confirmPassword.isNotEmpty() && password != confirmPassword
+            val canSignUp = email.isNotBlank() && password.isNotBlank() && password == confirmPassword
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .padding(bottom = HailoSpacing.Xl),
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+            ) {
+                ScreenEyebrow(label = "ACCOUNT ACCESS")
+
+                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
+                    Text(
+                        text = "Create an account.",
+                        style = MaterialTheme.typography.headlineLarge,
+                    )
+                    Text(
+                        text = "Choose your sign-in details, then make your card.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Email") },
+                    placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it },
+                    label = { Text("Confirm password") },
+                    isError = passwordMismatch,
+                    supportingText = if (passwordMismatch) {
+                        { Text("Passwords do not match.", style = MaterialTheme.typography.bodySmall) }
+                    } else null,
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(HailoSpacing.Xs))
+
+                HailoPrimaryButton(
+                    enabled = canSignUp,
+                    onClick = {
+                        if (name.isBlank() && email.isNotBlank()) {
+                            name = displayNameFromEmail(email)
+                        }
+                        stepName = AuthStep.CardForm.name
+                    },
+                ) {
+                    ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(HailoSpacing.Sm))
+                    Text("Sign up", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { stepName = AuthStep.Login.name }) {
+                        Text(
+                            text = "Already have an account? Log in",
+                            color = HailoColors.PrimaryAction,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        AuthStep.CardForm -> Unit
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -228,7 +495,7 @@ fun OnboardingScreen(
             .padding(bottom = HailoSpacing.Xl),
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
     ) {
-        ScreenEyebrow(label = if (user != null) "MY PROFILE" else "PROFILE SETUP")
+        ScreenEyebrow(label = if (user != null && !forceAuthPreview) "MY PROFILE" else "CARD CUSTOMIZATION")
 
         Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
             Text(
