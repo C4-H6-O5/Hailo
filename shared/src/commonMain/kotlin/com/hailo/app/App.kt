@@ -3,6 +3,7 @@ package com.hailo.app
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -83,11 +84,15 @@ fun App(
         }
     }
 
+    val systemDark = isSystemInDarkTheme()
+    var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val isDarkTheme = darkThemeOverride ?: systemDark
+
     val activePreview = previewExchange
     val showBottomNav = activePreview == null && (screen == Screen.Nearby || screen == Screen.Saved)
     val topStatusLabel = if (screen == Screen.Saved && activePreview == null) "On this phone" else "Offline"
 
-    HailoTheme {
+    HailoTheme(darkTheme = isDarkTheme) {
         Scaffold(
             containerColor = HailoColors.Background,
             bottomBar = {
@@ -125,6 +130,8 @@ fun App(
                             vm = vm,
                             cardStyle = myCardStyle,
                             onCardStyleChange = { myCardStyleName = it.name },
+                            isDarkTheme = isDarkTheme,
+                            onDarkThemeChange = { darkThemeOverride = it },
                             onBackToNearby = { vm.go(Screen.Nearby) },
                         )
                         Screen.EventJoin -> {
@@ -162,6 +169,8 @@ fun App(
                     bleStatus = bleStatus,
                     rejected = rejected,
                     activePreview = previewExchange,
+                    isDarkTheme = isDarkTheme,
+                    onDarkThemeChange = { darkThemeOverride = it },
                     onSimulatePeer = {
                         vm.simulatePeer()
                         demoSheetOpen = false
@@ -196,6 +205,8 @@ fun OnboardingScreen(
     vm: HailoViewModel,
     cardStyle: CardStyle = CardStyle.Black,
     onCardStyleChange: (CardStyle) -> Unit = {},
+    isDarkTheme: Boolean = true,
+    onDarkThemeChange: (Boolean) -> Unit = {},
     onBackToNearby: () -> Unit = {},
 ) {
     val user by vm.user.collectAsState()
@@ -384,6 +395,8 @@ fun OnboardingScreen(
         }
 
         if (user != null) {
+            HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.55f))
+            ThemeModeToggle(isDark = isDarkTheme, onDarkChange = onDarkThemeChange)
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 TextButton(onClick = onBackToNearby) {
                     ArrowLeftIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(16.dp))

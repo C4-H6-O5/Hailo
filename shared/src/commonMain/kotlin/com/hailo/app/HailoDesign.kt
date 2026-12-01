@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -15,8 +16,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,23 +66,83 @@ import org.jetbrains.compose.resources.painterResource
 // Flip to false before final demo to hide the visible button while keeping HaiLO long-press active.
 internal const val SHOW_DEMO_TOOLS_BUTTON = true
 
+internal data class HailoPalette(
+    val isDark: Boolean,
+    val background: Color,
+    val surface: Color,
+    val primaryText: Color,
+    val supportingText: Color,
+    val primaryAction: Color,
+    val onPrimaryAction: Color,
+    val activeConnection: Color,
+    val onActiveConnection: Color,
+    val selectedContainer: Color,
+    val onSelectedContainer: Color,
+    val verifiedContainer: Color,
+    val onVerifiedContainer: Color,
+    val outline: Color,
+    val disabledContainer: Color,
+    val disabledContent: Color,
+)
+
+// Visual system dark + light palettes (PDF p. 11)
+internal val HailoDarkPalette = HailoPalette(
+    isDark = true,
+    background = Color(0xFF111015),
+    surface = Color(0xFF201E26),
+    primaryText = Color(0xFFFAF6FC),
+    supportingText = Color(0xFFC4BBCB),
+    primaryAction = Color(0xFFE0AEFF),
+    onPrimaryAction = Color(0xFF2A0D3A),
+    activeConnection = Color(0xFF74E4E2),
+    onActiveConnection = Color(0xFF003737),
+    selectedContainer = Color(0xFF432654),
+    onSelectedContainer = Color(0xFFF4DFFF),
+    verifiedContainer = Color(0xFF173C3C),
+    onVerifiedContainer = Color(0xFFD9F3EF),
+    outline = Color(0xFF46404E),
+    disabledContainer = Color(0xFF2A2633),
+    disabledContent = Color(0xFF7D7487),
+)
+
+internal val HailoLightPalette = HailoPalette(
+    isDark = false,
+    background = Color(0xFFFBF8FC),
+    surface = Color(0xFFFFFFFF),
+    primaryText = Color(0xFF201921),
+    supportingText = Color(0xFF605966),
+    primaryAction = Color(0xFF71358B),
+    onPrimaryAction = Color(0xFFFFFFFF),
+    activeConnection = Color(0xFF006C6C),
+    onActiveConnection = Color(0xFFFFFFFF),
+    selectedContainer = Color(0xFFF2DFFF),
+    onSelectedContainer = Color(0xFF321042),
+    verifiedContainer = Color(0xFFD9F3EF),
+    onVerifiedContainer = Color(0xFF003737),
+    outline = Color(0xFFCBC2D0),
+    disabledContainer = Color(0xFFECE6F0),
+    disabledContent = Color(0xFF8C8294),
+)
+
+internal val LocalHailoColors = staticCompositionLocalOf { HailoDarkPalette }
+
 internal object HailoColors {
-    // Visual system dark palette (PDF p. 10)
-    val Background = Color(0xFF111015)
-    val Surface = Color(0xFF201E26)
-    val PrimaryText = Color(0xFFFAF6FC)
-    val SupportingText = Color(0xFFC4BBCB)
-    val PrimaryAction = Color(0xFFE0AEFF)
-    val OnPrimaryAction = Color(0xFF2A0D3A)
-    val ActiveConnection = Color(0xFF74E4E2)
-    val OnActiveConnection = Color(0xFF003737)
-    val SelectedContainer = Color(0xFF432654)
-    val OnSelectedContainer = Color(0xFFF4DFFF)
-    val VerifiedContainer = Color(0xFF173C3C)
-    val OnVerifiedContainer = Color(0xFFD9F3EF)
-    val Outline = Color(0xFF46404E)
-    val DisabledContainer = Color(0xFF2A2633)
-    val DisabledContent = Color(0xFF7D7487)
+    val IsDark: Boolean @Composable get() = LocalHailoColors.current.isDark
+    val Background: Color @Composable get() = LocalHailoColors.current.background
+    val Surface: Color @Composable get() = LocalHailoColors.current.surface
+    val PrimaryText: Color @Composable get() = LocalHailoColors.current.primaryText
+    val SupportingText: Color @Composable get() = LocalHailoColors.current.supportingText
+    val PrimaryAction: Color @Composable get() = LocalHailoColors.current.primaryAction
+    val OnPrimaryAction: Color @Composable get() = LocalHailoColors.current.onPrimaryAction
+    val ActiveConnection: Color @Composable get() = LocalHailoColors.current.activeConnection
+    val OnActiveConnection: Color @Composable get() = LocalHailoColors.current.onActiveConnection
+    val SelectedContainer: Color @Composable get() = LocalHailoColors.current.selectedContainer
+    val OnSelectedContainer: Color @Composable get() = LocalHailoColors.current.onSelectedContainer
+    val VerifiedContainer: Color @Composable get() = LocalHailoColors.current.verifiedContainer
+    val OnVerifiedContainer: Color @Composable get() = LocalHailoColors.current.onVerifiedContainer
+    val Outline: Color @Composable get() = LocalHailoColors.current.outline
+    val DisabledContainer: Color @Composable get() = LocalHailoColors.current.disabledContainer
+    val DisabledContent: Color @Composable get() = LocalHailoColors.current.disabledContent
 }
 
 internal object HailoSpacing {
@@ -102,27 +165,46 @@ private const val MARK_ASPECT_RATIO = 364f / 512f
 
 private val ICON_STROKE = 1.6.dp
 
-private val HailoDarkColors = darkColorScheme(
-    primary = HailoColors.PrimaryAction,
-    onPrimary = HailoColors.OnPrimaryAction,
-    primaryContainer = HailoColors.SelectedContainer,
-    onPrimaryContainer = HailoColors.OnSelectedContainer,
-    secondary = HailoColors.ActiveConnection,
-    onSecondary = HailoColors.OnActiveConnection,
-    secondaryContainer = HailoColors.VerifiedContainer,
-    onSecondaryContainer = HailoColors.OnVerifiedContainer,
-    background = HailoColors.Background,
-    onBackground = HailoColors.PrimaryText,
-    surface = HailoColors.Surface,
-    onSurface = HailoColors.PrimaryText,
-    surfaceVariant = HailoColors.DisabledContainer,
-    onSurfaceVariant = HailoColors.SupportingText,
-    outline = HailoColors.Outline,
-    outlineVariant = HailoColors.Outline.copy(alpha = 0.55f),
+private val HailoDarkColorScheme = darkColorScheme(
+    primary = HailoDarkPalette.primaryAction,
+    onPrimary = HailoDarkPalette.onPrimaryAction,
+    primaryContainer = HailoDarkPalette.selectedContainer,
+    onPrimaryContainer = HailoDarkPalette.onSelectedContainer,
+    secondary = HailoDarkPalette.activeConnection,
+    onSecondary = HailoDarkPalette.onActiveConnection,
+    secondaryContainer = HailoDarkPalette.verifiedContainer,
+    onSecondaryContainer = HailoDarkPalette.onVerifiedContainer,
+    background = HailoDarkPalette.background,
+    onBackground = HailoDarkPalette.primaryText,
+    surface = HailoDarkPalette.surface,
+    onSurface = HailoDarkPalette.primaryText,
+    surfaceVariant = HailoDarkPalette.disabledContainer,
+    onSurfaceVariant = HailoDarkPalette.supportingText,
+    outline = HailoDarkPalette.outline,
+    outlineVariant = HailoDarkPalette.outline.copy(alpha = 0.55f),
+)
+
+private val HailoLightColorScheme = lightColorScheme(
+    primary = HailoLightPalette.primaryAction,
+    onPrimary = HailoLightPalette.onPrimaryAction,
+    primaryContainer = HailoLightPalette.selectedContainer,
+    onPrimaryContainer = HailoLightPalette.onSelectedContainer,
+    secondary = HailoLightPalette.activeConnection,
+    onSecondary = HailoLightPalette.onActiveConnection,
+    secondaryContainer = HailoLightPalette.verifiedContainer,
+    onSecondaryContainer = HailoLightPalette.onVerifiedContainer,
+    background = HailoLightPalette.background,
+    onBackground = HailoLightPalette.primaryText,
+    surface = HailoLightPalette.surface,
+    onSurface = HailoLightPalette.primaryText,
+    surfaceVariant = HailoLightPalette.disabledContainer,
+    onSurfaceVariant = HailoLightPalette.supportingText,
+    outline = HailoLightPalette.outline,
+    outlineVariant = HailoLightPalette.outline.copy(alpha = 0.55f),
 )
 
 @Composable
-private fun hailoTypography(): Typography {
+private fun hailoTypography(palette: HailoPalette): Typography {
     val displayFont = FontFamily(
         Font(Res.font.mochiy_pop_one_regular, FontWeight.Normal),
         Font(Res.font.mochiy_pop_one_regular, FontWeight.Medium),
@@ -139,77 +221,77 @@ private fun hailoTypography(): Typography {
         Font(Res.font.balsamiq_sans_italic, FontWeight.Normal, FontStyle.Italic),
         Font(Res.font.balsamiq_sans_bold_italic, FontWeight.Bold, FontStyle.Italic),
     )
-    return remember(displayFont, bodyFont) {
+    return remember(displayFont, bodyFont, palette.primaryText, palette.supportingText) {
         Typography(
             displaySmall = TextStyle(
                 fontFamily = displayFont,
                 fontSize = 21.sp,
                 lineHeight = 26.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             headlineLarge = TextStyle(
                 fontFamily = displayFont,
                 fontSize = 25.sp,
                 lineHeight = 32.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             headlineMedium = TextStyle(
                 fontFamily = displayFont,
                 fontSize = 21.sp,
                 lineHeight = 27.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             headlineSmall = TextStyle(
                 fontFamily = displayFont,
                 fontSize = 18.sp,
                 lineHeight = 24.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             titleLarge = TextStyle(
                 fontFamily = displayFont,
                 fontSize = 18.sp,
                 lineHeight = 24.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             titleMedium = TextStyle(
                 fontFamily = bodyFont,
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             titleSmall = TextStyle(
                 fontFamily = bodyFont,
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
                 fontWeight = FontWeight.Bold,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             bodyLarge = TextStyle(
                 fontFamily = bodyFont,
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.PrimaryText,
+                color = palette.primaryText,
             ),
             bodyMedium = TextStyle(
                 fontFamily = bodyFont,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.SupportingText,
+                color = palette.supportingText,
             ),
             bodySmall = TextStyle(
                 fontFamily = bodyFont,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 fontWeight = FontWeight.Normal,
-                color = HailoColors.SupportingText,
+                color = palette.supportingText,
             ),
             labelLarge = TextStyle(
                 fontFamily = bodyFont,
@@ -235,12 +317,19 @@ private fun hailoTypography(): Typography {
 }
 
 @Composable
-internal fun HailoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = HailoDarkColors,
-        typography = hailoTypography(),
-        content = content,
-    )
+internal fun HailoTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
+    val palette = if (darkTheme) HailoDarkPalette else HailoLightPalette
+    val colorScheme = if (darkTheme) HailoDarkColorScheme else HailoLightColorScheme
+    CompositionLocalProvider(LocalHailoColors provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = hailoTypography(palette),
+            content = content,
+        )
+    }
 }
 
 // --- Official Logo Assets & Minimal Zero-Dependency Canvas Icons (1.6 dp unified stroke) ---
@@ -460,6 +549,124 @@ internal fun EventTicketIcon(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+internal fun SunIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = ICON_STROKE.toPx()
+        val r = size.minDimension * 0.22f
+        drawCircle(color, r, center, style = Stroke(stroke))
+        val inner = size.minDimension * 0.34f
+        val outer = size.minDimension * 0.46f
+        for (deg in 0 until 360 step 45) {
+            val rad = deg * kotlin.math.PI / 180.0
+            val dx = kotlin.math.cos(rad).toFloat()
+            val dy = kotlin.math.sin(rad).toFloat()
+            drawLine(
+                color = color,
+                start = center + Offset(dx * inner, dy * inner),
+                end = center + Offset(dx * outer, dy * outer),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MoonIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(ICON_STROKE.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            moveTo(size.width * 0.62f, size.height * 0.14f)
+            cubicTo(
+                size.width * 0.28f, size.height * 0.18f,
+                size.width * 0.14f, size.height * 0.56f,
+                size.width * 0.38f, size.height * 0.78f,
+            )
+            cubicTo(
+                size.width * 0.56f, size.height * 0.92f,
+                size.width * 0.80f, size.height * 0.84f,
+                size.width * 0.86f, size.height * 0.66f,
+            )
+            cubicTo(
+                size.width * 0.62f, size.height * 0.70f,
+                size.width * 0.44f, size.height * 0.44f,
+                size.width * 0.62f, size.height * 0.14f,
+            )
+            close()
+        }
+        drawPath(path, color, style = stroke)
+    }
+}
+
+@Composable
+internal fun ThemeModeToggle(
+    isDark: Boolean,
+    onDarkChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Appearance",
+            style = MaterialTheme.typography.labelLarge,
+            color = HailoColors.SupportingText,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
+            FilterChip(
+                selected = isDark,
+                onClick = { onDarkChange(true) },
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                leadingIcon = {
+                    MoonIcon(
+                        color = if (isDark) HailoColors.OnSelectedContainer else HailoColors.SupportingText,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = HailoColors.Surface,
+                    labelColor = HailoColors.SupportingText,
+                    selectedContainerColor = HailoColors.SelectedContainer,
+                    selectedLabelColor = HailoColors.OnSelectedContainer,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isDark,
+                    borderColor = HailoColors.Outline,
+                    selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
+                ),
+                label = { Text("Dark", style = MaterialTheme.typography.labelMedium) },
+            )
+            FilterChip(
+                selected = !isDark,
+                onClick = { onDarkChange(false) },
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                leadingIcon = {
+                    SunIcon(
+                        color = if (!isDark) HailoColors.OnSelectedContainer else HailoColors.SupportingText,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = HailoColors.Surface,
+                    labelColor = HailoColors.SupportingText,
+                    selectedContainerColor = HailoColors.SelectedContainer,
+                    selectedLabelColor = HailoColors.OnSelectedContainer,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = !isDark,
+                    borderColor = HailoColors.Outline,
+                    selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
+                ),
+                label = { Text("Light", style = MaterialTheme.typography.labelMedium) },
+            )
+        }
+    }
+}
+
 // --- Shared Shell & UI Primitives ---
 
 @Composable
@@ -525,7 +732,7 @@ internal fun HailoTopBar(
             contentAlignment = Alignment.CenterStart,
         ) {
             HailoWordmarkLogo(
-                darkInk = false,
+                darkInk = !HailoColors.IsDark,
                 modifier = Modifier.height(22.dp),
             )
         }
@@ -646,7 +853,7 @@ internal fun hailoTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults
     focusedBorderColor = HailoColors.PrimaryAction,
     unfocusedBorderColor = HailoColors.Outline,
     focusedContainerColor = HailoColors.Surface,
-    unfocusedContainerColor = HailoColors.Background,
+    unfocusedContainerColor = if (HailoColors.IsDark) HailoColors.Background else HailoColors.Surface,
     focusedTextColor = HailoColors.PrimaryText,
     unfocusedTextColor = HailoColors.PrimaryText,
     focusedLabelColor = HailoColors.SupportingText,
@@ -708,6 +915,8 @@ internal fun DemoToolsSheet(
     bleStatus: BleStatus,
     rejected: String,
     activePreview: ExchangeState?,
+    isDarkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit,
     onSimulatePeer: () -> Unit,
     onSimulateExchange: () -> Unit,
     onClearPeers: () -> Unit,
@@ -732,6 +941,8 @@ internal fun DemoToolsSheet(
                 text = "Demo tools",
                 style = MaterialTheme.typography.titleLarge,
             )
+
+            ThemeModeToggle(isDark = isDarkTheme, onDarkChange = onDarkThemeChange)
 
             Surface(
                 shape = RoundedCornerShape(HailoRadii.Field),
@@ -866,20 +1077,20 @@ enum class CardStyle(
         start = Color(0xFF06040A),
         mid = Color(0xFF2E0446),
         end = Color(0xFF6B0189),
-        ink = HailoColors.PrimaryText,
-        subInk = HailoColors.SupportingText,
+        ink = HailoDarkPalette.primaryText,
+        subInk = HailoDarkPalette.supportingText,
         mark = Color(0xFFD500FF),
-        wave = HailoColors.PrimaryAction,
+        wave = HailoDarkPalette.primaryAction,
         border = Color(0x1EFFFFFF),
-        swatch = HailoColors.Background,
+        swatch = HailoDarkPalette.background,
     ),
     White(
         start = Color(0xFFFFFFFF),
         mid = Color(0xFFF2F0F5),
         end = Color(0xFFDCD8E2),
-        ink = HailoColors.Background,
+        ink = HailoDarkPalette.background,
         subInk = Color(0xFF4D4655),
-        mark = HailoColors.Background,
+        mark = HailoDarkPalette.background,
         wave = Color(0xFF7B7384),
         border = Color(0xFFCFC8D6),
         swatch = Color(0xFFFFFFFF),
@@ -888,7 +1099,7 @@ enum class CardStyle(
         start = Color(0xFFD500FF),
         mid = Color(0xFFC75DF0),
         end = Color(0xFFBEA4C6),
-        ink = HailoColors.OnPrimaryAction,
+        ink = HailoDarkPalette.onPrimaryAction,
         subInk = Color(0xFF3A1A48),
         mark = Color(0xFFFFFFFF),
         wave = Color(0xFFFFFFFF),
@@ -976,7 +1187,7 @@ internal fun Badge(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(if (style == CardStyle.Black) HailoColors.Background else Color.White)
+                            .background(if (style == CardStyle.Black) HailoDarkPalette.background else Color.White)
                             .border(1.dp, style.border, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -984,7 +1195,7 @@ internal fun Badge(
                             text = initialsOf(name),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = if (style == CardStyle.Black) HailoColors.PrimaryText else HailoColors.Background,
+                            color = if (style == CardStyle.Black) HailoDarkPalette.primaryText else HailoDarkPalette.background,
                         )
                     }
                 }
@@ -1175,7 +1386,7 @@ internal fun CardColorPicker(
                     ) {
                         if (isSelected) {
                             CheckIcon(
-                                color = if (choice == CardStyle.White) HailoColors.Background else HailoColors.PrimaryText,
+                                color = if (choice == CardStyle.White) HailoDarkPalette.background else HailoDarkPalette.primaryText,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
