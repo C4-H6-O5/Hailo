@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -93,9 +92,13 @@ internal object HailoSpacing {
 
 internal object HailoRadii {
     val Field = 12.dp
-    val Card = 18.dp
+    val Card = 16.dp
     val Pill = 999.dp
 }
+
+// Landscape business-card ratio (~328x193 dp on a 360 dp phone; ~28 dp shorter than 1.481).
+private const val CARD_LANDSCAPE_RATIO = 1.70f
+private const val MARK_ASPECT_RATIO = 364f / 512f
 
 private val ICON_STROKE = 1.6.dp
 
@@ -860,38 +863,62 @@ enum class CardStyle(
     val swatch: Color,
 ) {
     Black(
-        start = Color(0xFF0A0710),
-        mid = Color(0xFF280539),
-        end = Color(0xFF6B028A),
+        start = Color(0xFF06040A),
+        mid = Color(0xFF2E0446),
+        end = Color(0xFF6B0189),
         ink = HailoColors.PrimaryText,
         subInk = HailoColors.SupportingText,
         mark = Color(0xFFD500FF),
         wave = HailoColors.PrimaryAction,
-        border = Color(0xFF4B2860),
+        border = Color(0x1EFFFFFF),
         swatch = HailoColors.Background,
     ),
     White(
         start = Color(0xFFFFFFFF),
-        mid = Color(0xFFECEAEF),
-        end = Color(0xFFD8D5DE),
+        mid = Color(0xFFF2F0F5),
+        end = Color(0xFFDCD8E2),
         ink = HailoColors.Background,
         subInk = Color(0xFF4D4655),
         mark = HailoColors.Background,
         wave = Color(0xFF7B7384),
-        border = Color(0xFFC9C2D0),
+        border = Color(0xFFCFC8D6),
         swatch = Color(0xFFFFFFFF),
     ),
     Purple(
-        start = Color(0xFFD400FE),
-        mid = Color(0xFFC45CF2),
-        end = Color(0xFFBBA5C1),
+        start = Color(0xFFD500FF),
+        mid = Color(0xFFC75DF0),
+        end = Color(0xFFBEA4C6),
         ink = HailoColors.OnPrimaryAction,
         subInk = Color(0xFF3A1A48),
         mark = Color(0xFFFFFFFF),
         wave = Color(0xFFFFFFFF),
-        border = HailoColors.PrimaryAction,
-        swatch = Color(0xFFD400FE),
+        border = Color(0x3DFFFFFF),
+        swatch = Color(0xFFD500FF),
     ),
+}
+
+private fun cardGradient(style: CardStyle): Brush = when (style) {
+    CardStyle.Black -> Brush.linearGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xFF000000),
+            0.50f to Color(0xFF280030),
+            1.00f to Color(0xFF630076),
+        ),
+    )
+    CardStyle.White -> Brush.linearGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xFFFFFFFF),
+            0.55f to Color(0xFFF2F0F5),
+            1.00f to Color(0xFFDCD8E2),
+        ),
+    )
+    CardStyle.Purple -> Brush.linearGradient(
+        colorStops = arrayOf(
+            0.00f to Color(0xFFD500FF),
+            0.52f to Color(0xFFC75DF0),
+            1.00f to Color(0xFFBEA4C6),
+        ),
+    )
 }
 
 internal fun initialsOf(name: String): String {
@@ -900,23 +927,6 @@ internal fun initialsOf(name: String): String {
         parts.isEmpty() -> "?"
         parts.size == 1 -> parts[0].take(2).uppercase()
         else -> "${parts.first().first()}${parts.last().first()}".uppercase()
-    }
-}
-
-private fun DrawScope.drawCardWaves(waveColor: Color) {
-    val stroke = Stroke(1.dp.toPx())
-    for (i in 0..6) {
-        val offset = i * 7.dp.toPx()
-        val path = Path().apply {
-            moveTo(-size.width * 0.05f, size.height * 0.96f - offset * 0.35f)
-            quadraticTo(
-                size.width * 0.42f,
-                size.height * 0.56f - offset * 0.55f,
-                size.width * 1.05f,
-                size.height * 0.16f + offset * 0.45f,
-            )
-        }
-        drawPath(path, waveColor.copy(alpha = 0.15f), style = stroke)
     }
 }
 
@@ -930,69 +940,77 @@ internal fun Badge(
     showInitials: Boolean = false,
 ) {
     val shape = RoundedCornerShape(HailoRadii.Card)
-    Box(
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 112.dp)
+            .aspectRatio(CARD_LANDSCAPE_RATIO)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(style.start, style.mid, style.end)))
+            .background(cardGradient(style))
             .border(1.dp, style.border, shape),
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawCardWaves(style.wave)
-        }
+        val markHeight = maxHeight * 0.72f
+        val markWidth = markHeight * MARK_ASPECT_RATIO
+        val visibleMarkEndPadding = markWidth * 0.56f + 16.dp
+
         HailoMarkLogo(
             style = style,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .height(106.dp)
-                .offset(x = 36.dp),
+                .height(markHeight)
+                .offset(x = markWidth * 0.49f),
         )
-        Row(
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = HailoSpacing.Lg, top = 14.dp, bottom = 14.dp, end = 54.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                .fillMaxSize()
+                .padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = visibleMarkEndPadding),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (showInitials) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (style == CardStyle.Black) HailoColors.Background else Color.White)
-                        .border(1.dp, style.border, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = initialsOf(name),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (style == CardStyle.Black) HailoColors.PrimaryText else HailoColors.Background,
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (showInitials) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (style == CardStyle.Black) HailoColors.Background else Color.White)
+                            .border(1.dp, style.border, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = initialsOf(name),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (style == CardStyle.Black) HailoColors.PrimaryText else HailoColors.Background,
+                        )
+                    }
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (showBrandHeader) {
+                if (showBrandHeader || showInitials) {
                     Image(
                         painter = painterResource(style.wordmarkResource()),
                         contentDescription = "HaiLO",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(14.dp),
+                        modifier = Modifier.height(if (showInitials) 15.dp else 18.dp),
                     )
-                    Spacer(Modifier.height(10.dp))
                 }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineMedium,
                     color = style.ink,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (role.isNotBlank()) {
                     Text(
                         text = role,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontSize = 15.sp,
                         color = style.subInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1002,7 +1020,7 @@ internal fun Badge(
                     Text(
                         text = skills.joinToString(" · "),
                         style = MaterialTheme.typography.labelMedium,
-                        color = style.subInk,
+                        color = style.subInk.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1019,46 +1037,44 @@ internal fun EventInvitationCard(code: String) {
     val style = CardStyle.Black
     val shape = RoundedCornerShape(HailoRadii.Card)
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 148.dp)
+            .aspectRatio(CARD_LANDSCAPE_RATIO)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(style.start, style.mid, style.end)))
+            .background(cardGradient(style))
             .border(1.dp, style.border, shape),
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawCardWaves(style.wave)
-        }
+        val markHeight = maxHeight * 0.72f
+        val markWidth = markHeight * MARK_ASPECT_RATIO
+
         HailoMarkLogo(
             style = CardStyle.Black,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .height(128.dp)
-                .offset(x = 12.dp),
+                .height(markHeight)
+                .offset(x = markWidth * 0.14f),
         )
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = HailoSpacing.Lg, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
+            HailoWordmarkLogo(
+                darkInk = false,
+                modifier = Modifier.height(18.dp),
+            )
+
             Column(
-                modifier = Modifier.padding(end = 92.dp),
+                modifier = Modifier.padding(end = markWidth * 0.92f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                HailoWordmarkLogo(
-                    darkInk = false,
-                    modifier = Modifier.height(14.dp),
-                )
-                Spacer(Modifier.height(6.dp))
                 if (isDefaultEvent) {
                     Text(
                         text = "CICS",
                         style = MaterialTheme.typography.headlineLarge,
-                        fontSize = 24.sp,
-                        lineHeight = 28.sp,
                         color = style.ink,
                     )
                     Text(
@@ -1082,23 +1098,24 @@ internal fun EventInvitationCard(code: String) {
                 }
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.22f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (isDefaultEvent) "NOV 25, 2026" else cleanCode.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = style.subInk,
-                )
-                Text(
-                    text = "EVENT INVITATION",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = style.subInk,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.20f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isDefaultEvent) "NOV 25, 2026" else cleanCode.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = style.subInk,
+                    )
+                    Text(
+                        text = "EVENT INVITATION",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = style.subInk,
+                    )
+                }
             }
         }
     }
@@ -1175,23 +1192,100 @@ internal fun CardColorPicker(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReceivedProfile(card: CardPayload) {
-    Badge(card.fullName, card.courseOrRole, card.skills)
-    if (card.bio.isNotBlank()) Text(card.bio, style = MaterialTheme.typography.bodyMedium)
-    if (card.socialLink.isNotBlank()) {
-        val uri = LocalUriHandler.current
-        val link = card.socialLink.trim()
-        val address = if ("://" in link) link else "https://$link"
-        ProfileLink(link, address, uri)
+internal fun ReceivedProfile(
+    card: CardPayload,
+    expanded: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val containerShape = RoundedCornerShape(HailoRadii.Card)
+    Surface(
+        shape = containerShape,
+        color = HailoColors.Surface,
+        border = BorderStroke(1.dp, HailoColors.Outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clip(containerShape).clickable(onClick = onClick) else Modifier),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Badge(
+                name = card.fullName,
+                role = card.courseOrRole,
+                skills = if (expanded) emptyList() else card.skills,
+                style = CardStyle.Black,
+                showBrandHeader = false,
+                showInitials = true,
+            )
+            if (expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(HailoSpacing.Lg),
+                    verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                ) {
+                    if (card.skills.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            card.skills.forEach { skill ->
+                                HailoStatusPill(
+                                    text = skill,
+                                    containerColor = HailoColors.SelectedContainer,
+                                    contentColor = HailoColors.OnSelectedContainer,
+                                    borderColor = HailoColors.PrimaryAction.copy(alpha = 0.35f),
+                                )
+                            }
+                        }
+                    }
+                    if (card.bio.isNotBlank()) {
+                        Text(
+                            text = card.bio,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = HailoColors.PrimaryText,
+                        )
+                    }
+                    if (card.socialLink.isNotBlank()) {
+                        val uri = LocalUriHandler.current
+                        val link = card.socialLink.trim()
+                        val address = if ("://" in link) link else "https://$link"
+                        ProfileLink(link, address, uri)
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun ProfileLink(label: String, address: String, uri: UriHandler) {
     val failed = remember(address) { mutableStateOf(false) }
-    TextButton(onClick = {
-        failed.value = runCatching { uri.openUri(address) }.isFailure
-    }, enabled = address.startsWith("https://", true) || address.startsWith("http://", true)) { Text(label) }
-    if (failed.value) Text("Couldn’t open the profile link.", style = MaterialTheme.typography.bodySmall)
+    val valid = address.startsWith("https://", true) || address.startsWith("http://", true)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+        ) {
+            LinkIcon(color = HailoColors.SupportingText, modifier = Modifier.size(15.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = HailoColors.SupportingText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        HailoSecondaryButton(
+            onClick = { failed.value = runCatching { uri.openUri(address) }.isFailure },
+            enabled = valid,
+        ) {
+            LinkIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(HailoSpacing.Sm))
+            Text("Open profile link", style = MaterialTheme.typography.labelLarge)
+        }
+        if (failed.value) {
+            Text("Couldn’t open the profile link.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
