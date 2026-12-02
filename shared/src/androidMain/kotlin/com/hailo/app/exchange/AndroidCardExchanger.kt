@@ -2,7 +2,6 @@ package com.hailo.app.exchange
 
 import android.bluetooth.BluetoothManager
 import android.content.Context
-import android.net.wifi.WifiManager
 import android.util.Log
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.nearby.Nearby
@@ -240,11 +239,10 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
 
     override fun connectTo(peerId: Long) {
         val btOn = context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
-        val wifiOn = context.applicationContext.getSystemService(WifiManager::class.java)?.isWifiEnabled == true
-        if (!(btOn && wifiOn)) {
-            Log.e(TAG, "Turn on Bluetooth and Wi-Fi (bt=$btOn, wifi=$wifiOn)")
-            _debugInfo.value = "radios off (bt=$btOn wifi=$wifiOn)"
-            _state.value = ExchangeState.Failed("Turn on Bluetooth and Wi-Fi")
+        if (!btOn) {
+            Log.e(TAG, "Turn on Bluetooth (bt=$btOn)")
+            _debugInfo.value = "bluetooth off"
+            _state.value = ExchangeState.Failed("Turn on Bluetooth")
             return
         }
 

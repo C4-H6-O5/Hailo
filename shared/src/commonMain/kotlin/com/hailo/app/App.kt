@@ -25,12 +25,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hailo.app.cloud.EventAuthClient
+import com.hailo.app.cloud.SyncManager
+import com.hailo.app.cloud.SyncState
 import com.hailo.app.data.DiscoveredPeer
 import com.hailo.app.data.HailoDatabase
 import com.hailo.app.exchange.CardExchanger
 import com.hailo.app.exchange.ExchangeState
+import com.hailo.app.exchange.NfcExchanger
+import com.hailo.app.exchange.NfcState
 import com.hailo.app.model.Skills
 import com.hailo.app.model.cardFromJson
+import com.hailo.app.notify.Notifier
 import com.hailo.app.proximity.ProximityScanner
 import kotlinx.coroutines.delay
 import kotlin.math.cos
@@ -62,33 +68,44 @@ fun App(
     db: HailoDatabase,
     scanner: ProximityScanner,
     exchanger: CardExchanger,
+    notifier: Notifier,
+    nfcExchanger: NfcExchanger,
+    eventAuth: EventAuthClient,
+    syncManager: SyncManager,
     ensurePermissions: (onGranted: () -> Unit) -> Unit
 ) {
-    val vm = viewModel { HailoViewModel(db.dao(), scanner, exchanger) }
+    val vm = viewModel {
+        HailoViewModel(db.dao(), scanner, exchanger, notifier, nfcExchanger, eventAuth, syncManager)
+    }
     val screen by vm.screen.collectAsState()
+    val user by vm.user.collectAsState()
     val bleStatus by vm.bleStatus.collectAsState()
     val rejected by vm.rejected.collectAsState()
     val exchangeState by vm.exchangeState.collectAsState()
+    val lookingForMask by vm.lookingForMask.collectAsState()
+    val rssiMin by vm.rssiMin.collectAsState()
+    val sessionState by vm.sessionState.collectAsState()
 
     var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
     var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
     var previewLogin by rememberSaveable { mutableStateOf(false) }
     var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
+    LaunchedEffect(user?.accentColor) {
+        user?.accentColor?.let { myCardStyleName = cardStyleFromAccent(it).name }
+    }
     val myCardStyle = CardStyle.entries.firstOrNull { it.name == myCardStyleName } ?: CardStyle.Black
 
-    // UI-only direct-to-Nearby + two-state Nearby (before joining / active event) without editing HailoViewModel.
     var currentEventCode by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
     var hasJoinedEvent by rememberSaveable { mutableStateOf(false) }
     var manualEventJoin by rememberSaveable { mutableStateOf(false) }
     var pendingSimulatePeer by remember { mutableStateOf(false) }
 
-    // Single call site for vm.joinEvent(...) so adding offerMask/lookingMask in the next PR touches one line.
-    val joinEvent: (String) -> Unit = { rawCode ->
+    val joinEvent: (String, Int) -> Unit = { rawCode, lookingMask ->
         val clean = rawCode.trim().ifBlank { DEFAULT_EVENT_CODE }
         currentEventCode = clean
         hasJoinedEvent = true
         manualEventJoin = false
-        vm.joinEvent(clean)
+        vm.joinEvent(clean, lookingMask)
     }
 
     LaunchedEffect(exchangeState) {
@@ -105,7 +122,7 @@ fun App(
         if (screen == Screen.EventJoin && !manualEventJoin) {
             previewLogin = false
             if (hasJoinedEvent) {
-                joinEvent(currentEventCode)
+                joinEvent(currentEventCode, lookingForMask)
             } else {
                 vm.go(Screen.Nearby)
             }
@@ -115,7 +132,7 @@ fun App(
     LaunchedEffect(pendingSimulatePeer) {
         if (pendingSimulatePeer) {
             if (!hasJoinedEvent) {
-                joinEvent(currentEventCode)
+                joinEvent(currentEventCode, lookingForMask)
                 delay(150)
             }
             vm.simulatePeer()
@@ -190,6 +207,7 @@ fun App(
                             if (manualEventJoin) {
                                 EventJoinScreen(
                                     initialCode = currentEventCode,
+                                    initialLookingMask = lookingForMask,
                                     onJoinEvent = joinEvent,
                                     onBackToNearby = {
                                         manualEventJoin = false
@@ -221,6 +239,9 @@ fun App(
                     myIdTail = vm.myIdTail,
                     bleStatus = bleStatus,
                     rejected = rejected,
+                    sessionState = sessionState,
+                    rssiMin = rssiMin,
+                    onRssiMinChange = vm::setRssiMin,
                     activePreview = previewExchange,
                     isDarkTheme = isDarkTheme,
                     onDarkThemeChange = { darkThemeOverride = it },
@@ -671,6 +692,7 @@ fun OnboardingScreen(
                     link.trim(),
                     bio.trim(),
                     skillMask,
+                    cardStyle.toAccentColor(),
                 )
             },
             enabled = name.isNotBlank(),
@@ -688,8 +710,47 @@ fun OnboardingScreen(
         }
 
         if (user != null) {
+            val logs by vm.logs.collectAsState()
+            var confirmDeleteAll by rememberSaveable { mutableStateOf(false) }
+
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.55f))
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.titleMedium,
+            )
             ThemeModeToggle(isDark = isDarkTheme, onDarkChange = onDarkThemeChange)
+            HailoSecondaryButton(
+                onClick = { confirmDeleteAll = true },
+                enabled = logs.isNotEmpty(),
+            ) {
+                Text(
+                    text = if (logs.isEmpty()) "Delete all connections (none saved)" else "Delete all connections (${logs.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (logs.isEmpty()) HailoColors.DisabledContent else MaterialTheme.colorScheme.error,
+                )
+            }
+            if (confirmDeleteAll) {
+                AlertDialog(
+                    onDismissRequest = { confirmDeleteAll = false },
+                    title = { Text("Delete all connections?") },
+                    text = { Text("This removes all ${logs.size} saved connection(s) from this phone.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmDeleteAll = false
+                                vm.clearConnections()
+                            },
+                        ) {
+                            Text("Delete all", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDeleteAll = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 TextButton(onClick = onBackToNearby) {
                     ArrowLeftIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(16.dp))
@@ -701,13 +762,16 @@ fun OnboardingScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EventJoinScreen(
     initialCode: String = DEFAULT_EVENT_CODE,
-    onJoinEvent: (String) -> Unit,
+    initialLookingMask: Int = 0,
+    onJoinEvent: (String, Int) -> Unit,
     onBackToNearby: () -> Unit,
 ) {
     var code by rememberSaveable(initialCode) { mutableStateOf(initialCode) }
+    var lookingMask by rememberSaveable(initialLookingMask) { mutableStateOf(initialLookingMask) }
 
     Column(
         modifier = Modifier
@@ -758,9 +822,55 @@ fun EventJoinScreen(
             )
         }
 
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Looking for (optional)",
+                style = MaterialTheme.typography.labelLarge,
+                color = HailoColors.SupportingText,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Skills.all.forEach { (label, bit) ->
+                    val selected = (lookingMask and bit) != 0
+                    FilterChip(
+                        selected = selected,
+                        onClick = { lookingMask = lookingMask xor bit },
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        leadingIcon = if (selected) {
+                            {
+                                CheckIcon(
+                                    color = HailoColors.OnSelectedContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        } else null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = HailoColors.Surface,
+                            labelColor = HailoColors.SupportingText,
+                            selectedContainerColor = HailoColors.SelectedContainer,
+                            selectedLabelColor = HailoColors.OnSelectedContainer,
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = HailoColors.Outline,
+                            selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                        ),
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    )
+                }
+            }
+            Text(
+                text = "Get notified when nearby peers have these skills.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
         HailoPrimaryButton(
             enabled = code.isNotBlank(),
-            onClick = { onJoinEvent(code.trim()) },
+            onClick = { onJoinEvent(code.trim(), lookingMask) },
         ) {
             ArrowRightIcon(
                 color = LocalContentColor.current,
@@ -796,8 +906,11 @@ fun NearbyScreen(
     ensurePermissions: (() -> Unit) -> Unit,
 ) {
     val peers by vm.peers.collectAsState()
+    val peerNames by vm.peerNames.collectAsState()
     val running by vm.running.collectAsState()
     val exchange by vm.exchangeState.collectAsState()
+    val currentEvent by vm.currentEvent.collectAsState()
+    val lookingForMask by vm.lookingForMask.collectAsState()
 
     var radar by rememberSaveable { mutableStateOf(true) }
 
@@ -915,13 +1028,13 @@ fun NearbyScreen(
                                 color = HailoColors.SupportingText,
                             )
                             Text(
-                                text = eventDisplayName(eventCode),
+                                text = currentEvent?.name ?: eventDisplayName(eventCode),
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = eventCode.uppercase(),
+                                text = currentEvent?.code ?: eventCode.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HailoColors.ActiveConnection,
                             )
@@ -1008,8 +1121,9 @@ fun NearbyScreen(
 
                 when (val state = exchange) {
                     is ExchangeState.Waiting -> {
+                        val label = peerNames[state.peerId] ?: "#${state.peerId.toString().takeLast(4)}"
                         HailoStatusPill(
-                            text = "Waiting for #${state.peerId.toString().takeLast(4)} to tap Interested",
+                            text = "Waiting for $label to tap Interested",
                             containerColor = HailoColors.SelectedContainer,
                             contentColor = HailoColors.OnSelectedContainer,
                             borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
@@ -1056,11 +1170,13 @@ fun NearbyScreen(
         }
 
         items(peers, key = { it.userShortId }) { peer ->
+            val label = peerNames[peer.userShortId] ?: "#${peer.userShortId.toString().takeLast(4)}"
             PeerListCard(
-                shortId = peer.userShortId.toString().takeLast(4),
+                displayName = label,
                 signalLabel = signalLabel(peer),
                 skills = Skills.names(peer.skillMask),
                 interested = peer.interested,
+                matchedSkills = Skills.names(peer.skillMask and lookingForMask),
                 onInterested = { vm.markInterested(peer.userShortId) },
             )
         }
@@ -1107,7 +1223,9 @@ fun HandshakeScreen(
     onDismissPreview: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
+    val peerNames by vm.peerNames.collectAsState()
     val exchangeDebug by vm.exchangeDebug.collectAsState()
+    val nfcState by vm.nfcState.collectAsState()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1126,17 +1244,46 @@ fun HandshakeScreen(
         when (val current = previewState ?: state) {
             ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
             is ExchangeState.Waiting -> {
-                Text("Waiting for #${current.peerId.toString().takeLast(4)}", style = MaterialTheme.typography.headlineLarge)
+                val label = peerNames[current.peerId] ?: "#${current.peerId.toString().takeLast(4)}"
+                Text("Waiting for $label", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Connecting -> {
-                Text("Connecting to #${current.peerId.toString().takeLast(4)}…", style = MaterialTheme.typography.headlineLarge)
+                val label = peerNames[current.peerId] ?: "#${current.peerId.toString().takeLast(4)}"
+                Text("Connecting to $label…", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Failed -> {
                 Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge)
                 Text(current.reason, style = MaterialTheme.typography.bodyMedium)
-                HailoStatusPill(text = "NFC tap fallback · planned")
+                if (previewState != null) {
+                    HailoStatusPill(text = "NFC tap fallback · preview")
+                } else if (vm.nfcSupported) {
+                    HailoSecondaryButton(
+                        onClick = { vm.startNfcFallback() },
+                        enabled = nfcState !is NfcState.Ready,
+                    ) {
+                        Text(
+                            text = if (nfcState is NfcState.Ready) "Hold phones back-to-back…" else "Try NFC tap fallback",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    when (val nfc = nfcState) {
+                        is NfcState.Ready -> Text(
+                            text = "NFC active on both phones — hold backs together for 2 seconds.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.ActiveConnection,
+                        )
+                        is NfcState.Failed -> Text(
+                            text = nfc.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.SupportingText,
+                        )
+                        else -> Unit
+                    }
+                } else {
+                    HailoStatusPill(text = "NFC not supported on this phone")
+                }
             }
             is ExchangeState.Done -> {
                 Text("Connected!", style = MaterialTheme.typography.headlineLarge)
@@ -1167,6 +1314,9 @@ fun HandshakeScreen(
 @Composable
 fun SavedScreen(vm: HailoViewModel) {
     val logs by vm.logs.collectAsState()
+    val pendingCount by vm.pendingCount.collectAsState()
+    val syncState by vm.syncState.collectAsState()
+    val eventNames by vm.eventNames.collectAsState()
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
         contentPadding = PaddingValues(bottom = HailoSpacing.Xl),
@@ -1175,8 +1325,29 @@ fun SavedScreen(vm: HailoViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
                 Text("Connections", style = MaterialTheme.typography.headlineLarge)
                 Text("Saved on this phone · ${logs.size}", style = MaterialTheme.typography.bodyMedium)
-                HailoSecondaryButton(onClick = {}, enabled = false) {
-                    Text("Sync now · unavailable", style = MaterialTheme.typography.labelLarge)
+                HailoSecondaryButton(
+                    onClick = { vm.syncNow() },
+                    enabled = syncState !is SyncState.Syncing,
+                ) {
+                    val label = when {
+                        syncState is SyncState.Syncing -> "Syncing…"
+                        pendingCount > 0 -> "Sync now ($pendingCount pending)"
+                        else -> "Sync now · up to date"
+                    }
+                    Text(label, style = MaterialTheme.typography.labelLarge)
+                }
+                when (val s = syncState) {
+                    is SyncState.Synced -> Text(
+                        text = if (s.count > 0) "Synced ${s.count} connection(s)." else "All connections up to date.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HailoColors.ActiveConnection,
+                    )
+                    is SyncState.Offline -> Text(
+                        text = s.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = HailoColors.SupportingText,
+                    )
+                    else -> Unit
                 }
                 if (logs.isEmpty()) {
                     Text(
@@ -1188,8 +1359,25 @@ fun SavedScreen(vm: HailoViewModel) {
         }
         items(logs, key = { it.id }) { log ->
             val card = remember(log.cardJson) { log.cardJson?.let { runCatching { cardFromJson(it) }.getOrNull() } }
-            if (card == null) Text("Peer #${log.peerShortId.toString().takeLast(4)}")
-            else ReceivedProfile(card)
+            if (card == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Peer #${log.peerShortId.toString().takeLast(4)}")
+                    TextButton(onClick = { vm.deleteConnection(log.id, log.peerShortId) }) {
+                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            } else {
+                ReceivedProfile(
+                    card = card,
+                    eventLabel = eventNames[log.eventHash],
+                    methodLabel = log.method,
+                    onDelete = { vm.deleteConnection(log.id, log.peerShortId) },
+                )
+            }
         }
     }
 }

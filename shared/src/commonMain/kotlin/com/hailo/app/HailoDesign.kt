@@ -50,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hailo.app.exchange.ExchangeState
+import com.hailo.app.model.CARD_BLACK
+import com.hailo.app.model.CARD_PURPLE
+import com.hailo.app.model.CARD_WHITE
 import com.hailo.app.model.CardPayload
 import com.hailo.app.proximity.BleStatus
 import hailo.shared.generated.resources.Res
@@ -730,10 +733,11 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun PeerListCard(
-    shortId: String,
+    displayName: String,
     signalLabel: String,
     skills: List<String>,
     interested: Boolean,
+    matchedSkills: List<String> = emptyList(),
     onInterested: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -744,11 +748,15 @@ internal fun PeerListCard(
         color = HailoColors.Surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (interested) HailoColors.PrimaryAction.copy(alpha = 0.45f) else HailoColors.Outline,
+            color = when {
+                interested -> HailoColors.PrimaryAction.copy(alpha = 0.45f)
+                matchedSkills.isNotEmpty() -> HailoColors.ActiveConnection.copy(alpha = 0.45f)
+                else -> HailoColors.Outline
+            },
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .pointerInput(shortId, interested) {
+            .pointerInput(displayName, interested) {
                 var dragX = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { dragX = 0f },
@@ -771,19 +779,29 @@ internal fun PeerListCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "#$shortId · $signalLabel",
+                    text = "$displayName · $signalLabel",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
                 )
-                if (interested) {
-                    HailoStatusPill(
-                        text = "Interest sent",
-                        containerColor = HailoColors.SelectedContainer,
-                        contentColor = HailoColors.OnSelectedContainer,
-                        borderColor = HailoColors.PrimaryAction.copy(alpha = 0.4f),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (matchedSkills.isNotEmpty()) {
+                        HailoStatusPill(
+                            text = "Match",
+                            containerColor = HailoColors.VerifiedContainer,
+                            contentColor = HailoColors.ActiveConnection,
+                            borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                        )
+                    }
+                    if (interested) {
+                        HailoStatusPill(
+                            text = "Interest sent",
+                            containerColor = HailoColors.SelectedContainer,
+                            contentColor = HailoColors.OnSelectedContainer,
+                            borderColor = HailoColors.PrimaryAction.copy(alpha = 0.4f),
+                        )
+                    }
                 }
             }
 
@@ -1081,6 +1099,9 @@ internal fun DemoToolsSheet(
     myIdTail: String,
     bleStatus: BleStatus,
     rejected: String,
+    sessionState: String = "Idle",
+    rssiMin: Int = -80,
+    onRssiMinChange: (Int) -> Unit = {},
     activePreview: ExchangeState?,
     isDarkTheme: Boolean,
     onDarkThemeChange: (Boolean) -> Unit,
@@ -1127,11 +1148,22 @@ internal fun DemoToolsSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = HailoColors.SupportingText,
                     )
+                    DiagnosticRow("Session", sessionState)
                     DiagnosticRow("Scanner", bleStatus.scanning)
                     DiagnosticRow("Advertising", bleStatus.advertising)
                     DiagnosticRow("My ID", "#$myIdTail")
                     DiagnosticRow("Packets seen", bleStatus.packetsSeen.toString())
                     DiagnosticRow("Rejected", rejected)
+                    DiagnosticRow("RSSI threshold", "$rssiMin dBm")
+                    Slider(
+                        value = rssiMin.toFloat(),
+                        onValueChange = { onRssiMinChange(it.toInt()) },
+                        valueRange = -100f..-40f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = HailoColors.PrimaryAction,
+                            activeTrackColor = HailoColors.PrimaryAction,
+                        ),
+                    )
                 }
             }
 
@@ -1280,6 +1312,18 @@ enum class CardStyle(
         border = Color(0x3DFFFFFF),
         swatch = Color(0xFFD500FF),
     ),
+}
+
+internal fun CardStyle.toAccentColor(): Long = when (this) {
+    CardStyle.Black -> CARD_BLACK
+    CardStyle.White -> CARD_WHITE
+    CardStyle.Purple -> CARD_PURPLE
+}
+
+internal fun cardStyleFromAccent(accentColor: Long): CardStyle = when (accentColor) {
+    CARD_WHITE -> CardStyle.White
+    CARD_PURPLE -> CardStyle.Purple
+    else -> CardStyle.Black
 }
 
 private fun cardGradient(style: CardStyle): Brush = when (style) {
@@ -1582,6 +1626,9 @@ internal fun CardColorPicker(
 internal fun ReceivedProfile(
     card: CardPayload,
     expanded: Boolean = true,
+    eventLabel: String? = null,
+    methodLabel: String? = null,
+    onDelete: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val containerShape = RoundedCornerShape(HailoRadii.Card)
@@ -1598,7 +1645,7 @@ internal fun ReceivedProfile(
                 name = card.fullName,
                 role = card.courseOrRole,
                 skills = if (expanded) emptyList() else card.skills,
-                style = CardStyle.Black,
+                style = cardStyleFromAccent(card.accentColor),
                 showBrandHeader = false,
                 showInitials = true,
             )
@@ -1609,6 +1656,36 @@ internal fun ReceivedProfile(
                         .padding(HailoSpacing.Lg),
                     verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
                 ) {
+                    val meta = listOfNotNull(
+                        eventLabel?.takeIf { it.isNotBlank() },
+                        methodLabel?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty() || onDelete != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.SupportingText,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onDelete != null) {
+                                TextButton(
+                                    onClick = onDelete,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                ) {
+                                    Text(
+                                        text = "Delete",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (card.skills.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
