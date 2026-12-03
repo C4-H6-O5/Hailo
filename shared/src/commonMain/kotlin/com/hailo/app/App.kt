@@ -1290,6 +1290,13 @@ fun HandshakeScreen(
                 contentColor = HailoColors.ActiveConnection,
                 borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
             )
+        } else if (current is ExchangeState.Failed) {
+            HailoStatusPill(
+                text = "Interrupted",
+                containerColor = HailoColors.SelectedContainer,
+                contentColor = HailoColors.OnSelectedContainer,
+                borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+            )
         }
         val headline = when (current) {
             ExchangeState.Idle -> "Ready to meet?"
@@ -1302,7 +1309,7 @@ fun HandshakeScreen(
             ExchangeState.Idle -> "Choose Interested on a nearby peer to start."
             is ExchangeState.Waiting -> "Your card is shared only when this peer also chooses Interested."
             is ExchangeState.Connecting -> "You both agreed to exchange business cards."
-            is ExchangeState.Failed -> current.reason
+            is ExchangeState.Failed -> "${current.reason.trimEnd('.')}. Return to Nearby and try again."
             is ExchangeState.Done -> if (localConfirmed) null else "New connection…"
         }
 
