@@ -743,6 +743,7 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PeerListCard(
     shortId: String,
@@ -753,13 +754,14 @@ internal fun PeerListCard(
 ) {
     val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(HailoRadii.Card)
+    val strongSignal = signalLabel == "Very close" || signalLabel == "Near"
 
     Surface(
         shape = shape,
         color = HailoColors.Surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (interested) HailoColors.PrimaryAction.copy(alpha = 0.45f) else HailoColors.Outline,
+            color = if (interested) HailoColors.PrimaryAction.copy(alpha = 0.50f) else HailoColors.Outline,
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -778,7 +780,7 @@ internal fun PeerListCard(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -786,45 +788,54 @@ internal fun PeerListCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "#$shortId · $signalLabel",
+                    text = "#$shortId",
                     style = MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
                 )
-                if (interested) {
-                    HailoStatusPill(
-                        text = "Interest sent",
-                        containerColor = HailoColors.SelectedContainer,
-                        contentColor = HailoColors.OnSelectedContainer,
-                        borderColor = HailoColors.PrimaryAction.copy(alpha = 0.4f),
-                    )
-                }
+                HailoStatusPill(
+                    text = signalLabel,
+                    containerColor = if (strongSignal) HailoColors.VerifiedContainer else HailoColors.Background,
+                    contentColor = if (strongSignal) HailoColors.ActiveConnection else HailoColors.SupportingText,
+                    borderColor = if (strongSignal) HailoColors.ActiveConnection.copy(alpha = 0.40f) else HailoColors.Outline,
+                )
             }
 
-            Text(
-                text = skills.joinToString(" · ").ifEmpty { "No skills listed" },
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (skills.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    skills.forEach { skill ->
+                        HailoStatusPill(
+                            text = skill,
+                            containerColor = HailoColors.SelectedContainer.copy(alpha = 0.72f),
+                            contentColor = HailoColors.OnSelectedContainer,
+                            borderColor = HailoColors.PrimaryAction.copy(alpha = 0.30f),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "No skills listed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (interested) "Waiting for mutual interest" else "Swipe right or tap Interested",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
-                )
                 OutlinedButton(
                     onClick = onInterested,
                     enabled = !interested,
                     shape = RoundedCornerShape(HailoRadii.Pill),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (interested) HailoColors.DisabledContainer else HailoColors.SelectedContainer,
+                        containerColor = HailoColors.SelectedContainer,
                         contentColor = HailoColors.PrimaryAction,
                         disabledContainerColor = HailoColors.DisabledContainer,
                         disabledContentColor = HailoColors.DisabledContent,
@@ -833,13 +844,17 @@ internal fun PeerListCard(
                         1.dp,
                         if (interested) HailoColors.Outline.copy(alpha = 0.4f) else HailoColors.PrimaryAction.copy(alpha = 0.55f),
                     ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                    if (interested) {
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                    } else {
+                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                    }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (interested) "Interest sent" else "Interested",
+                        text = if (interested) "Sent" else "Interested",
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                     )
@@ -1151,29 +1166,25 @@ internal fun DemoToolsSheet(
             }
 
             HailoPrimaryButton(onClick = onSimulatePeer) {
-                Text("+ Simulate nearby peer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text("Simulate peer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             }
 
             HailoSecondaryButton(onClick = onSimulateExchange) {
                 PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Simulate exchange (Done)", style = MaterialTheme.typography.labelLarge)
+                Text("Simulate exchange", style = MaterialTheme.typography.labelLarge)
             }
 
             HailoSecondaryButton(onClick = onClearPeers) {
-                Text("Clear nearby list", style = MaterialTheme.typography.labelLarge)
+                Text("Clear peers", style = MaterialTheme.typography.labelLarge)
             }
 
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.65f))
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Handshake UI preview",
+                    text = "Handshake preview · local",
                     style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = "Local UI preview only. Does not change ViewModel state.",
-                    style = MaterialTheme.typography.bodySmall,
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
@@ -1227,7 +1238,7 @@ internal fun DemoToolsSheet(
                 }
                 if (activePreview != null) {
                     TextButton(onClick = onClearPreview) {
-                        Text("Exit UI preview", color = HailoColors.PrimaryAction)
+                        Text("Exit preview", color = HailoColors.PrimaryAction)
                     }
                 }
             }
@@ -1235,7 +1246,7 @@ internal fun DemoToolsSheet(
             HailoSecondaryButton(onClick = onPreviewLogin) {
                 PersonIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Preview login screens", style = MaterialTheme.typography.labelLarge)
+                Text("Preview login", style = MaterialTheme.typography.labelLarge)
             }
 
             TextButton(
@@ -1706,7 +1717,7 @@ private fun ProfileLink(label: String, address: String, uri: UriHandler) {
             Text("Open profile link", style = MaterialTheme.typography.labelLarge)
         }
         if (failed.value) {
-            Text("Couldn’t open the profile link.", style = MaterialTheme.typography.bodySmall)
+            Text("Link failed to open. Check the URL.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
