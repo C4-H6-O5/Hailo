@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hailo.app.cloud.AuthClient
 import com.hailo.app.cloud.EventAuthClient
 import com.hailo.app.cloud.SyncManager
 import com.hailo.app.cloud.SyncState
@@ -36,6 +37,7 @@ import com.hailo.app.exchange.NfcExchanger
 import com.hailo.app.exchange.NfcState
 import com.hailo.app.model.Skills
 import com.hailo.app.model.cardFromJson
+import com.hailo.app.model.sanitizeHttpsLink
 import com.hailo.app.notify.Notifier
 import com.hailo.app.proximity.ProximityScanner
 import kotlinx.coroutines.delay
@@ -72,10 +74,12 @@ fun App(
     nfcExchanger: NfcExchanger,
     eventAuth: EventAuthClient,
     syncManager: SyncManager,
-    ensurePermissions: (onGranted: () -> Unit) -> Unit
+    authClient: AuthClient,
+    onWipeLocalData: (() -> Unit)? = null,
+    ensurePermissions: (onGranted: () -> Unit) -> Unit,
 ) {
     val vm = viewModel {
-        HailoViewModel(db.dao(), scanner, exchanger, notifier, nfcExchanger, eventAuth, syncManager)
+        HailoViewModel(db.dao(), scanner, exchanger, notifier, nfcExchanger, eventAuth, syncManager, authClient)
     }
     val screen by vm.screen.collectAsState()
     val user by vm.user.collectAsState()
@@ -201,6 +205,7 @@ fun App(
                             onCardStyleChange = { myCardStyleName = it.name },
                             isDarkTheme = isDarkTheme,
                             onDarkThemeChange = { darkThemeOverride = it },
+                            onWipeLocalData = onWipeLocalData,
                             onBackToNearby = { vm.go(Screen.Nearby) },
                         )
                         Screen.EventJoin -> {
@@ -290,9 +295,14 @@ fun OnboardingScreen(
     isDarkTheme: Boolean = true,
     onDarkThemeChange: (Boolean) -> Unit = {},
     forceAuthPreview: Boolean = false,
+    onWipeLocalData: (() -> Unit)? = null,
     onBackToNearby: () -> Unit = {},
 ) {
     val user by vm.user.collectAsState()
+    val signedInEmail by vm.signedInEmail.collectAsState()
+    val authLoading by vm.authLoading.collectAsState()
+    val authError by vm.authError.collectAsState()
+    val authNotice by vm.authNotice.collectAsState()
     var stepName by rememberSaveable(user != null, forceAuthPreview) {
         mutableStateOf(
             if (forceAuthPreview || user == null) AuthStep.Welcome.name else AuthStep.CardForm.name
@@ -340,13 +350,37 @@ fun OnboardingScreen(
                 Spacer(Modifier.height(HailoSpacing.Sm))
 
                 Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md)) {
-                    HailoPrimaryButton(onClick = { stepName = AuthStep.Login.name }) {
+                    HailoPrimaryButton(
+                        onClick = {
+                            vm.clearAuthMessages()
+                            stepName = AuthStep.Login.name
+                        },
+                    ) {
                         ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(HailoSpacing.Sm))
                         Text("Log in", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    HailoSecondaryButton(onClick = { stepName = AuthStep.SignUp.name }) {
+                    HailoSecondaryButton(
+                        onClick = {
+                            vm.clearAuthMessages()
+                            stepName = AuthStep.SignUp.name
+                        },
+                    ) {
                         Text("Sign up", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(
+                            onClick = {
+                                vm.clearAuthMessages()
+                                stepName = AuthStep.CardForm.name
+                            },
+                        ) {
+                            Text(
+                                text = "Continue offline without account",
+                                color = HailoColors.SupportingText,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
 
@@ -378,17 +412,27 @@ fun OnboardingScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "Log in to return to Nearby.",
+                        text = "Sign in with your email and password.",
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                authNotice?.let { notice ->
+                    HailoStatusPill(
+                        text = notice,
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
                     )
                 }
 
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = { email = it; vm.clearAuthMessages() },
                     label = { Text("Email") },
                     placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
                     singleLine = true,
+                    enabled = !authLoading,
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -396,44 +440,79 @@ fun OnboardingScreen(
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { password = it; vm.clearAuthMessages() },
                     label = { Text("Password") },
                     singleLine = true,
+                    enabled = !authLoading,
                     visualTransformation = PasswordVisualTransformation(),
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                authError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                if (authLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
                 Spacer(Modifier.height(HailoSpacing.Xs))
 
                 HailoPrimaryButton(
-                    enabled = email.isNotBlank() && password.isNotBlank(),
+                    enabled = !authLoading && email.isNotBlank() && password.isNotBlank(),
                     onClick = {
-                        if (user != null) {
-                            onBackToNearby()
-                        } else {
-                            vm.saveProfile(
-                                displayNameFromEmail(email),
-                                "CS Student",
-                                "",
-                                "",
-                                Skills.KOTLIN,
-                            )
+                        vm.signIn(email, password) { authedEmail ->
+                            if (user != null) {
+                                onBackToNearby()
+                            } else {
+                                if (name.isBlank()) name = displayNameFromEmail(authedEmail)
+                                stepName = AuthStep.CardForm.name
+                            }
                         }
                     },
                 ) {
                     ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(HailoSpacing.Sm))
-                    Text("Log in", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (authLoading) "Signing in…" else "Log in",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { stepName = AuthStep.SignUp.name }) {
+                    TextButton(
+                        enabled = !authLoading,
+                        onClick = {
+                            vm.clearAuthMessages()
+                            stepName = AuthStep.SignUp.name
+                        },
+                    ) {
                         Text(
                             text = "New to Hailo? Sign up",
                             color = HailoColors.PrimaryAction,
                             style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(
+                        enabled = !authLoading,
+                        onClick = {
+                            vm.clearAuthMessages()
+                            stepName = AuthStep.CardForm.name
+                        },
+                    ) {
+                        Text(
+                            text = "Continue offline",
+                            color = HailoColors.SupportingText,
+                            style = MaterialTheme.typography.labelMedium,
                         )
                     }
                 }
@@ -442,8 +521,9 @@ fun OnboardingScreen(
         }
 
         AuthStep.SignUp -> {
+            val passwordTooShort = password.isNotEmpty() && password.length < 6
             val passwordMismatch = confirmPassword.isNotEmpty() && password != confirmPassword
-            val canSignUp = email.isNotBlank() && password.isNotBlank() && password == confirmPassword
+            val canSignUp = !authLoading && email.isNotBlank() && password.length >= 6 && password == confirmPassword
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -460,17 +540,18 @@ fun OnboardingScreen(
                         style = MaterialTheme.typography.headlineLarge,
                     )
                     Text(
-                        text = "Choose your sign-in details, then make your card.",
+                        text = "Sign up with your email, then make your card.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
 
                 OutlinedTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = { email = it; vm.clearAuthMessages() },
                     label = { Text("Email") },
                     placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
                     singleLine = true,
+                    enabled = !authLoading,
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -478,9 +559,14 @@ fun OnboardingScreen(
 
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { password = it; vm.clearAuthMessages() },
                     label = { Text("Password") },
+                    isError = passwordTooShort,
+                    supportingText = if (passwordTooShort) {
+                        { Text("Use at least 6 characters.", style = MaterialTheme.typography.bodySmall) }
+                    } else null,
                     singleLine = true,
+                    enabled = !authLoading,
                     visualTransformation = PasswordVisualTransformation(),
                     shape = fieldShape,
                     colors = fieldColors,
@@ -489,37 +575,69 @@ fun OnboardingScreen(
 
                 OutlinedTextField(
                     value = confirmPassword,
-                    onValueChange = { confirmPassword = it },
+                    onValueChange = { confirmPassword = it; vm.clearAuthMessages() },
                     label = { Text("Confirm password") },
                     isError = passwordMismatch,
                     supportingText = if (passwordMismatch) {
                         { Text("Passwords do not match.", style = MaterialTheme.typography.bodySmall) }
                     } else null,
                     singleLine = true,
+                    enabled = !authLoading,
                     visualTransformation = PasswordVisualTransformation(),
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                authError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                if (authLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
                 Spacer(Modifier.height(HailoSpacing.Xs))
 
                 HailoPrimaryButton(
                     enabled = canSignUp,
                     onClick = {
-                        if (name.isBlank() && email.isNotBlank()) {
-                            name = displayNameFromEmail(email)
-                        }
-                        stepName = AuthStep.CardForm.name
+                        vm.signUp(
+                            email = email,
+                            password = password,
+                            onSignedIn = { authedEmail ->
+                                if (name.isBlank()) name = displayNameFromEmail(authedEmail)
+                                stepName = AuthStep.CardForm.name
+                            },
+                            onNeedsConfirmation = {
+                                password = ""
+                                confirmPassword = ""
+                                stepName = AuthStep.Login.name
+                            },
+                        )
                     },
                 ) {
                     ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(HailoSpacing.Sm))
-                    Text("Sign up", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = if (authLoading) "Creating account…" else "Sign up",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { stepName = AuthStep.Login.name }) {
+                    TextButton(
+                        enabled = !authLoading,
+                        onClick = {
+                            vm.clearAuthMessages()
+                            stepName = AuthStep.Login.name
+                        },
+                    ) {
                         Text(
                             text = "Already have an account? Log in",
                             color = HailoColors.PrimaryAction,
@@ -563,6 +681,58 @@ fun OnboardingScreen(
             showBrandHeader = true,
             showInitials = false,
         )
+
+        // Tiered-visibility preview: shows exactly what nearby phones receive over BLE before a mutual handshake.
+        Surface(
+            shape = RoundedCornerShape(HailoRadii.Card),
+            color = HailoColors.Surface,
+            border = BorderStroke(1.dp, HailoColors.Outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(HailoSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "NEARBY PREVIEW · SKILL-ONLY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HailoColors.ActiveConnection,
+                    )
+                    Text(
+                        text = "#${vm.myIdTail}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = HailoColors.PrimaryText,
+                    )
+                }
+                val previewSkills = Skills.names(skillMask)
+                if (previewSkills.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        previewSkills.forEach { skill ->
+                            HailoStatusPill(
+                                text = skill,
+                                containerColor = HailoColors.SelectedContainer,
+                                contentColor = HailoColors.OnSelectedContainer,
+                                borderColor = HailoColors.PrimaryAction.copy(alpha = 0.35f),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Only your encrypted skill tags and anonymous ID (#${vm.myIdTail}) are broadcast nearby. Your name, bio, and link stay private on this phone until a mutual handshake.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
+            }
+        }
 
         OutlinedTextField(
             value = name,
@@ -652,11 +822,24 @@ fun OnboardingScreen(
             }
         }
 
+        val sanitizedLink = sanitizeHttpsLink(link)
+        val linkError = link.isNotBlank() && sanitizedLink == null
         OutlinedTextField(
             value = link,
             onValueChange = { link = it },
             label = { Text("LinkedIn or GitHub link") },
-            placeholder = { Text("linkedin.com/in/yourname", color = HailoColors.Outline) },
+            placeholder = { Text("https://linkedin.com/in/yourname", color = HailoColors.Outline) },
+            isError = linkError,
+            supportingText = {
+                Text(
+                    text = if (linkError) {
+                        "Use a valid https:// link (for example, https://github.com/yourname)."
+                    } else {
+                        "HTTPS links only · shared only after a mutual handshake."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
             leadingIcon = {
                 LinkIcon(
                     color = HailoColors.SupportingText,
@@ -689,13 +872,13 @@ fun OnboardingScreen(
                 vm.saveProfile(
                     name.trim(),
                     role.trim().ifBlank { "CS Student" },
-                    link.trim(),
+                    sanitizedLink.orEmpty(),
                     bio.trim(),
                     skillMask,
                     cardStyle.toAccentColor(),
                 )
             },
-            enabled = name.isNotBlank(),
+            enabled = name.isNotBlank() && !linkError,
         ) {
             CardGlyphIcon(
                 color = LocalContentColor.current,
@@ -712,12 +895,56 @@ fun OnboardingScreen(
         if (user != null) {
             val logs by vm.logs.collectAsState()
             var confirmDeleteAll by rememberSaveable { mutableStateOf(false) }
+            var confirmPanicWipe by rememberSaveable { mutableStateOf(false) }
 
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.55f))
             Text(
                 text = "Settings",
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (signedInEmail != null) {
+                Surface(
+                    shape = RoundedCornerShape(HailoRadii.Card),
+                    color = HailoColors.Surface,
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm)) {
+                            Text("Signed in", style = MaterialTheme.typography.labelSmall, color = HailoColors.SupportingText)
+                            Text(
+                                text = signedInEmail.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                vm.signOut()
+                                stepName = AuthStep.Login.name
+                            },
+                        ) {
+                            Text("Sign out", color = HailoColors.PrimaryAction)
+                        }
+                    }
+                }
+            } else {
+                HailoSecondaryButton(
+                    onClick = {
+                        vm.clearAuthMessages()
+                        stepName = AuthStep.Login.name
+                    },
+                ) {
+                    Text("Log in or create account", style = MaterialTheme.typography.labelLarge)
+                }
+            }
             ThemeModeToggle(isDark = isDarkTheme, onDarkChange = onDarkThemeChange)
             HailoSecondaryButton(
                 onClick = { confirmDeleteAll = true },
@@ -729,6 +956,20 @@ fun OnboardingScreen(
                     color = if (logs.isEmpty()) HailoColors.DisabledContent else MaterialTheme.colorScheme.error,
                 )
             }
+            HailoSecondaryButton(
+                onClick = { confirmPanicWipe = true },
+            ) {
+                Text(
+                    text = "Clear local data",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Text(
+                text = "Deletes your profile, saved connections, and local encryption key from this phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = HailoColors.SupportingText,
+            )
             if (confirmDeleteAll) {
                 AlertDialog(
                     onDismissRequest = { confirmDeleteAll = false },
@@ -746,6 +987,33 @@ fun OnboardingScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { confirmDeleteAll = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+            if (confirmPanicWipe) {
+                AlertDialog(
+                    onDismissRequest = { confirmPanicWipe = false },
+                    title = { Text("Clear all local data?") },
+                    text = {
+                        Text(
+                            "This permanently deletes your profile, all saved connections, and the device encryption key from Android Keystore. This cannot be undone."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmPanicWipe = false
+                                vm.stop()
+                                onWipeLocalData?.invoke() ?: vm.wipeLocalDataFallback()
+                            },
+                        ) {
+                            Text("Clear everything", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmPanicWipe = false }) {
                             Text("Cancel")
                         }
                     },
@@ -885,8 +1153,9 @@ fun EventJoinScreen(
         }
 
         Text(
-            text = "People using the same event code can discover each other offline.",
+            text = "Event-scoped & encrypted · Only attendees with the same event code can see your encrypted skill tags. Switching events stops discovery and resets handshake tokens.",
             style = MaterialTheme.typography.bodySmall,
+            color = HailoColors.SupportingText,
         )
 
         HailoSecondaryButton(onClick = onBackToNearby) {
@@ -912,6 +1181,34 @@ fun NearbyScreen(
     val lookingForMask by vm.lookingForMask.collectAsState()
 
     var radar by rememberSaveable { mutableStateOf(true) }
+    var showPermissionRationale by rememberSaveable { mutableStateOf(false) }
+
+    if (showPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = { showPermissionRationale = false },
+            title = { Text("Bluetooth & Nearby permissions") },
+            text = {
+                Text(
+                    "Hailo uses Bluetooth Low Energy and Nearby Connections to discover encrypted skill tags around you and exchange cards offline. Hailo never tracks your GPS location (neverForLocation)."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPermissionRationale = false
+                        ensurePermissions { vm.start() }
+                    },
+                ) {
+                    Text("Continue", color = HailoColors.PrimaryAction)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionRationale = false }) {
+                    Text("Not now")
+                }
+            },
+        )
+    }
 
     if (!hasJoinedEvent) {
         Column(
@@ -1049,6 +1346,12 @@ fun NearbyScreen(
                 }
 
                 if (running) {
+                    HailoStatusPill(
+                        text = "Broadcasting skills · Encrypted",
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                    )
                     HailoSecondaryButton(onClick = { vm.stop() }) {
                         Text(
                             text = "Stop discovery",
@@ -1056,7 +1359,7 @@ fun NearbyScreen(
                         )
                     }
                 } else {
-                    HailoPrimaryButton(onClick = { ensurePermissions { vm.start() } }) {
+                    HailoPrimaryButton(onClick = { showPermissionRationale = true }) {
                         Text(
                             text = "Start discovery",
                             style = MaterialTheme.typography.labelLarge,
@@ -1113,7 +1416,7 @@ fun NearbyScreen(
                 }
 
                 Text(
-                    text = "Choose Interested to share your card if the other person agrees too.",
+                    text = "Tap Interested to open a 30-second mutual handshake. Your full card is only shared after both phones agree.",
                     style = MaterialTheme.typography.bodySmall,
                     color = HailoColors.PrimaryText,
                 )
@@ -1243,13 +1546,39 @@ fun HandshakeScreen(
             ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
             is ExchangeState.Waiting -> {
                 val label = "#${current.peerId.toString().takeLast(4)}"
+                var secondsLeft by remember(current.peerId) { mutableStateOf(30) }
+                LaunchedEffect(current.peerId) {
+                    while (secondsLeft > 0) {
+                        delay(1_000L)
+                        secondsLeft--
+                    }
+                }
                 Text("Waiting for $label", style = MaterialTheme.typography.headlineLarge)
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                HailoStatusPill(
+                    text = "Expires in ${secondsLeft}s · 30s token window",
+                    containerColor = HailoColors.SelectedContainer,
+                    contentColor = HailoColors.OnSelectedContainer,
+                    borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                )
+                LinearProgressIndicator(
+                    progress = { (secondsLeft / 30f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "No personal details are sent until both phones verify a fresh event token.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
             }
             is ExchangeState.Connecting -> {
                 val label = "#${current.peerId.toString().takeLast(4)}"
                 Text("Connecting to $label…", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Verifying 30-second handshake token before sharing cards…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
             }
             is ExchangeState.Failed -> {
                 Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge)
@@ -1284,9 +1613,16 @@ fun HandshakeScreen(
                 }
             }
             is ExchangeState.Done -> {
+                val verifiedLabel = if (current.channel == "NFC_TAP") "NFC Tap Verified" else "Mutual Swipe Verified"
                 Text("Connected!", style = MaterialTheme.typography.headlineLarge)
+                HailoStatusPill(
+                    text = verifiedLabel,
+                    containerColor = HailoColors.VerifiedContainer,
+                    contentColor = HailoColors.ActiveConnection,
+                    borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                )
                 ReceivedProfile(current.card)
-                Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
+                Text("Encrypted and saved on this phone.", style = MaterialTheme.typography.bodyMedium)
                 HailoPrimaryButton(onClick = { vm.go(Screen.Saved) }) {
                     PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(HailoSpacing.Sm))
@@ -1314,7 +1650,37 @@ fun SavedScreen(vm: HailoViewModel) {
     val logs by vm.logs.collectAsState()
     val pendingCount by vm.pendingCount.collectAsState()
     val syncState by vm.syncState.collectAsState()
+    val cloudSyncEnabled by vm.cloudSyncEnabled.collectAsState()
     val eventNames by vm.eventNames.collectAsState()
+    var showCloudSyncConsent by rememberSaveable { mutableStateOf(false) }
+
+    if (showCloudSyncConsent) {
+        AlertDialog(
+            onDismissRequest = { showCloudSyncConsent = false },
+            title = { Text("Enable optional cloud sync?") },
+            text = {
+                Text(
+                    "Hailo is offline-first and stores your cards encrypted on this phone. Turning on cloud sync uploads only anonymized connection metadata (IDs, event hash, method, and timestamp — never names, bios, or links) when online."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCloudSyncConsent = false
+                        vm.setCloudSyncEnabled(true)
+                    },
+                ) {
+                    Text("Enable sync", color = HailoColors.PrimaryAction)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloudSyncConsent = false }) {
+                    Text("Keep offline")
+                }
+            },
+        )
+    }
+
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
         contentPadding = PaddingValues(bottom = HailoSpacing.Xl),
@@ -1322,30 +1688,77 @@ fun SavedScreen(vm: HailoViewModel) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
                 Text("Connections", style = MaterialTheme.typography.headlineLarge)
-                Text("Saved on this phone · ${logs.size}", style = MaterialTheme.typography.bodyMedium)
-                HailoSecondaryButton(
-                    onClick = { vm.syncNow() },
-                    enabled = syncState !is SyncState.Syncing,
+                Text(
+                    text = "Encrypted on this phone · Offline-first · ${logs.size}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(HailoRadii.Card),
+                    color = HailoColors.Surface,
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    val label = when {
-                        syncState is SyncState.Syncing -> "Syncing…"
-                        pendingCount > 0 -> "Sync now ($pendingCount pending)"
-                        else -> "Sync now · up to date"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = HailoSpacing.Md),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Cloud sync (optional)",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                text = if (cloudSyncEnabled) {
+                                    "On · syncs anonymized connection logs when online"
+                                } else {
+                                    "Off · stays encrypted on this phone only"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = HailoColors.SupportingText,
+                            )
+                        }
+                        Switch(
+                            checked = cloudSyncEnabled,
+                            onCheckedChange = { wantOn ->
+                                if (wantOn) showCloudSyncConsent = true
+                                else vm.setCloudSyncEnabled(false)
+                            },
+                        )
                     }
-                    Text(label, style = MaterialTheme.typography.labelLarge)
                 }
-                when (val s = syncState) {
-                    is SyncState.Synced -> Text(
-                        text = if (s.count > 0) "Synced ${s.count} connection(s)." else "All connections up to date.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HailoColors.ActiveConnection,
-                    )
-                    is SyncState.Offline -> Text(
-                        text = s.reason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = HailoColors.SupportingText,
-                    )
-                    else -> Unit
+
+                if (cloudSyncEnabled) {
+                    HailoSecondaryButton(
+                        onClick = { vm.syncNow() },
+                        enabled = syncState !is SyncState.Syncing,
+                    ) {
+                        val label = when {
+                            syncState is SyncState.Syncing -> "Syncing…"
+                            pendingCount > 0 -> "Sync now ($pendingCount pending)"
+                            else -> "Sync now · up to date"
+                        }
+                        Text(label, style = MaterialTheme.typography.labelLarge)
+                    }
+                    when (val s = syncState) {
+                        is SyncState.Synced -> Text(
+                            text = if (s.count > 0) "Synced ${s.count} connection(s)." else "All connections up to date.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.ActiveConnection,
+                        )
+                        is SyncState.Offline -> Text(
+                            text = s.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.SupportingText,
+                        )
+                        else -> Unit
+                    }
                 }
                 if (logs.isEmpty()) {
                     Text(

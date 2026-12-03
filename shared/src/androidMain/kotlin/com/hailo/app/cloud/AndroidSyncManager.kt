@@ -32,6 +32,50 @@ private data class RemoteConnectionLog(
     val timestamp: Long,
 )
 
+internal object SyncPreferences {
+    const val PREFS_NAME = "hailo_prefs"
+    private const val KEY_CLOUD_SYNC_ENABLED = "cloud_sync_opt_in"
+    private const val KEY_SIGNED_IN_EMAIL = "signed_in_email"
+
+    fun isCloudSyncEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CLOUD_SYNC_ENABLED, false)
+
+    fun setCloudSyncEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CLOUD_SYNC_ENABLED, enabled)
+            .apply()
+    }
+
+    fun getSignedInEmail(context: Context): String? =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SIGNED_IN_EMAIL, null)
+            ?.takeIf { it.isNotBlank() }
+
+    fun setSignedInEmail(context: Context, email: String?) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .apply {
+                if (email.isNullOrBlank()) remove(KEY_SIGNED_IN_EMAIL)
+                else putString(KEY_SIGNED_IN_EMAIL, email)
+            }
+            .apply()
+    }
+
+    fun clearAll(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
+}
+
 object SyncExecutor {
     private val json = Json { encodeDefaults = true }
 
@@ -44,6 +88,9 @@ object SyncExecutor {
     }
 
     suspend fun syncPending(context: Context, dao: HailoDao): SyncState = withContext(Dispatchers.IO) {
+        if (!SyncPreferences.isCloudSyncEnabled(context)) {
+            return@withContext SyncState.Offline("Cloud sync is off · encrypted on this phone only")
+        }
         val unsynced = dao.getUnsyncedLogs()
         if (unsynced.isEmpty()) return@withContext SyncState.Synced(0)
         if (!SupabaseConfig.isConfigured) {
@@ -73,7 +120,9 @@ object SyncExecutor {
                 connectTimeout = 5_000
                 readTimeout = 5_000
                 setRequestProperty("apikey", SupabaseConfig.ANON_KEY)
-                setRequestProperty("Authorization", "Bearer ${SupabaseConfig.ANON_KEY}")
+                if (!SupabaseConfig.ANON_KEY.startsWith("sb_")) {
+                    setRequestProperty("Authorization", "Bearer ${SupabaseConfig.ANON_KEY}")
+                }
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
             }
@@ -100,12 +149,17 @@ class HailoSyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        if (!SyncPreferences.isCloudSyncEnabled(applicationContext)) return Result.success()
         val db = buildDatabase(getDatabaseBuilder(applicationContext))
         return try {
             when (SyncExecutor.syncPending(applicationContext, db.dao())) {
                 is SyncState.Synced -> Result.success()
                 is SyncState.Offline -> {
-                    if (SupabaseConfig.isConfigured) Result.retry() else Result.success()
+                    if (SupabaseConfig.isConfigured && SyncPreferences.isCloudSyncEnabled(applicationContext)) {
+                        Result.retry()
+                    } else {
+                        Result.success()
+                    }
                 }
                 else -> Result.success()
             }
@@ -123,8 +177,22 @@ class AndroidSyncManager(
     private val _state = MutableStateFlow<SyncState>(SyncState.Idle)
     override val state: StateFlow<SyncState> = _state
 
+    private val _cloudSyncEnabled = MutableStateFlow(SyncPreferences.isCloudSyncEnabled(appContext))
+    override val cloudSyncEnabled: StateFlow<Boolean> = _cloudSyncEnabled
+
+    override fun setCloudSyncEnabled(enabled: Boolean) {
+        SyncPreferences.setCloudSyncEnabled(appContext, enabled)
+        _cloudSyncEnabled.value = enabled
+        if (enabled) {
+            scheduleBackgroundSync()
+        } else {
+            WorkManager.getInstance(appContext).cancelUniqueWork(WORK_NAME)
+            _state.value = SyncState.Idle
+        }
+    }
+
     override fun scheduleBackgroundSync() {
-        if (!SupabaseConfig.isConfigured) return
+        if (!_cloudSyncEnabled.value || !SupabaseConfig.isConfigured) return
         val request = OneTimeWorkRequestBuilder<HailoSyncWorker>()
             .setConstraints(
                 Constraints.Builder()
@@ -140,6 +208,11 @@ class AndroidSyncManager(
     }
 
     override suspend fun syncNow(): SyncState {
+        if (!_cloudSyncEnabled.value) {
+            val off = SyncState.Offline("Cloud sync is off · encrypted on this phone only")
+            _state.value = off
+            return off
+        }
         _state.value = SyncState.Syncing
         val result = SyncExecutor.syncPending(appContext, dao)
         _state.value = result

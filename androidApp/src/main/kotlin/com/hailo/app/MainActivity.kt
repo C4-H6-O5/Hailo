@@ -2,16 +2,19 @@ package com.hailo.app
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import com.hailo.app.cloud.AndroidAuthClient
 import com.hailo.app.cloud.AndroidEventAuthClient
 import com.hailo.app.cloud.AndroidSyncManager
 import com.hailo.app.data.buildDatabase
 import com.hailo.app.data.getDatabaseBuilder
+import com.hailo.app.data.wipeEncryptedDatabaseAndKeys
 import com.hailo.app.exchange.AndroidCardExchanger
 import com.hailo.app.exchange.AndroidNfcExchanger
 import com.hailo.app.notify.AndroidNotifier
@@ -41,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private val nfcExchanger by lazy { AndroidNfcExchanger(this) }
     private val eventAuth by lazy { AndroidEventAuthClient() }
     private val syncManager by lazy { AndroidSyncManager(this, db.dao()) }
+    private val authClient by lazy { AndroidAuthClient(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +57,8 @@ class MainActivity : ComponentActivity() {
                 nfcExchanger = nfcExchanger,
                 eventAuth = eventAuth,
                 syncManager = syncManager,
+                authClient = authClient,
+                onWipeLocalData = ::wipeAllLocalData,
             ) { granted ->
                 onGranted = granted
                 permissionLauncher.launch(requiredPermissions())
@@ -68,6 +74,21 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         nfcExchanger.onActivityPause()
         super.onPause()
+    }
+
+    private fun wipeAllLocalData() {
+        scanner.stop()
+        exchanger.stop()
+        nfcExchanger.stop()
+        syncManager.setCloudSyncEnabled(false)
+        authClient.signOut()
+        runCatching { db.close() }
+        wipeEncryptedDatabaseAndKeys(this)
+        val restart = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        startActivity(restart)
+        finish()
     }
 
     private fun isBluetoothEnabled(): Boolean =

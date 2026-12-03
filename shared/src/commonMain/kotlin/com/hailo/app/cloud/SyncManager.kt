@@ -11,6 +11,8 @@ sealed interface SyncState {
 
 interface SyncManager {
     val state: StateFlow<SyncState>
+    val cloudSyncEnabled: StateFlow<Boolean>
+    fun setCloudSyncEnabled(enabled: Boolean)
     fun scheduleBackgroundSync()
     suspend fun syncNow(): SyncState
 }

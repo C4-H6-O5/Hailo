@@ -33,7 +33,9 @@ class AndroidEventAuthClient : EventAuthClient {
                     connectTimeout = 4_000
                     readTimeout = 4_000
                     setRequestProperty("apikey", SupabaseConfig.ANON_KEY)
-                    setRequestProperty("Authorization", "Bearer ${SupabaseConfig.ANON_KEY}")
+                    if (!SupabaseConfig.ANON_KEY.startsWith("sb_")) {
+                        setRequestProperty("Authorization", "Bearer ${SupabaseConfig.ANON_KEY}")
+                    }
                     setRequestProperty("Accept", "application/json")
                 }
                 try {

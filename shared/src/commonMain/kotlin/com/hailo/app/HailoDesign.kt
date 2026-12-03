@@ -53,6 +53,7 @@ import com.hailo.app.exchange.ExchangeState
 import com.hailo.app.model.CARD_BLACK
 import com.hailo.app.model.CARD_PURPLE
 import com.hailo.app.model.CARD_WHITE
+import com.hailo.app.model.sanitizeHttpsLink
 import com.hailo.app.model.CardPayload
 import com.hailo.app.proximity.BleStatus
 import hailo.shared.generated.resources.Res
@@ -1709,10 +1710,11 @@ internal fun ReceivedProfile(
                         )
                     }
                     if (card.socialLink.isNotBlank()) {
-                        val uri = LocalUriHandler.current
-                        val link = card.socialLink.trim()
-                        val address = if ("://" in link) link else "https://$link"
-                        ProfileLink(link, address, uri)
+                        val safeUrl = sanitizeHttpsLink(card.socialLink)
+                        if (!safeUrl.isNullOrEmpty()) {
+                            val uri = LocalUriHandler.current
+                            ProfileLink(card.socialLink.trim(), safeUrl, uri)
+                        }
                     }
                 }
             }
@@ -1723,7 +1725,7 @@ internal fun ReceivedProfile(
 @Composable
 private fun ProfileLink(label: String, address: String, uri: UriHandler) {
     val failed = remember(address) { mutableStateOf(false) }
-    val valid = address.startsWith("https://", true) || address.startsWith("http://", true)
+    val valid = sanitizeHttpsLink(address) != null && address.startsWith("https://")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

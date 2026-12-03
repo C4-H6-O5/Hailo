@@ -2,6 +2,8 @@ package com.hailo.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hailo.app.cloud.AuthClient
+import com.hailo.app.cloud.AuthResult
 import com.hailo.app.cloud.EventAuthClient
 import com.hailo.app.cloud.SyncManager
 import com.hailo.app.cloud.SyncState
@@ -14,6 +16,7 @@ import com.hailo.app.model.BlePacket
 import com.hailo.app.model.CARD_BLACK
 import com.hailo.app.model.CardPayload
 import com.hailo.app.model.Skills
+import com.hailo.app.model.sanitizeHttpsLink
 import com.hailo.app.model.toJson
 import com.hailo.app.notify.Notifier
 import com.hailo.app.proximity.BleStatus
@@ -34,6 +37,7 @@ class HailoViewModel(
     private val nfcExchanger: NfcExchanger,
     private val eventAuth: EventAuthClient,
     private val syncManager: SyncManager,
+    private val authClient: AuthClient,
 ) : ViewModel() {
 
     private val _screen = MutableStateFlow(Screen.Onboarding)
@@ -63,6 +67,60 @@ class HailoViewModel(
     val nfcState: StateFlow<NfcState> = nfcExchanger.state
     val nfcSupported: Boolean get() = nfcExchanger.isSupported
     val syncState: StateFlow<SyncState> = syncManager.state
+    val cloudSyncEnabled: StateFlow<Boolean> = syncManager.cloudSyncEnabled
+    fun setCloudSyncEnabled(enabled: Boolean) = syncManager.setCloudSyncEnabled(enabled)
+
+    val signedInEmail: StateFlow<String?> = authClient.signedInEmail
+    private val _authLoading = MutableStateFlow(false)
+    val authLoading: StateFlow<Boolean> = _authLoading
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError
+    private val _authNotice = MutableStateFlow<String?>(null)
+    val authNotice: StateFlow<String?> = _authNotice
+
+    fun clearAuthMessages() {
+        _authError.value = null
+        _authNotice.value = null
+    }
+
+    fun signIn(email: String, password: String, onSuccess: (String) -> Unit) = viewModelScope.launch {
+        _authLoading.value = true
+        _authError.value = null
+        _authNotice.value = null
+        when (val res = authClient.signIn(email, password)) {
+            is AuthResult.Success -> onSuccess(res.email)
+            is AuthResult.Error -> _authError.value = res.message
+        }
+        _authLoading.value = false
+    }
+
+    fun signUp(
+        email: String,
+        password: String,
+        onSignedIn: (String) -> Unit,
+        onNeedsConfirmation: (String) -> Unit,
+    ) = viewModelScope.launch {
+        _authLoading.value = true
+        _authError.value = null
+        _authNotice.value = null
+        when (val res = authClient.signUp(email, password)) {
+            is AuthResult.Success -> {
+                if (res.needsEmailConfirmation) {
+                    _authNotice.value = "Account created! Check ${res.email} to confirm, then log in."
+                    onNeedsConfirmation(res.email)
+                } else {
+                    onSignedIn(res.email)
+                }
+            }
+            is AuthResult.Error -> _authError.value = res.message
+        }
+        _authLoading.value = false
+    }
+
+    fun signOut() {
+        authClient.signOut()
+        clearAuthMessages()
+    }
 
     private val _currentEvent = MutableStateFlow<Event?>(null)
     val currentEvent: StateFlow<Event?> = _currentEvent
@@ -168,8 +226,9 @@ class HailoViewModel(
         accentColor: Long = CARD_BLACK,
     ) = viewModelScope.launch {
         mySkillMask = skillMask
+        val safeLink = sanitizeHttpsLink(link).orEmpty()
         dao.clearUsers()
-        dao.upsertUser(User(myId, name, role, skillMask, bio, link, accentColor))
+        dao.upsertUser(User(myId, name, role, skillMask, bio, safeLink, accentColor))
         if (_running.value) {
             scanner.stop()
             startScannerLocked()
@@ -330,6 +389,17 @@ class HailoViewModel(
     fun clearConnections() = viewModelScope.launch {
         dao.clearLogs()
         dao.resetAllPeerInterest()
+    }
+
+    fun wipeLocalDataFallback() = viewModelScope.launch {
+        stop()
+        syncManager.setCloudSyncEnabled(false)
+        dao.clearLogs()
+        dao.clearPeers(eventHash.value)
+        dao.clearUsers()
+        _currentEvent.value = null
+        eventHash.value = 0
+        _screen.value = Screen.Onboarding
     }
 
     // Demo mode: fake a nearby peer in case RF interference breaks live BLE during the defense
