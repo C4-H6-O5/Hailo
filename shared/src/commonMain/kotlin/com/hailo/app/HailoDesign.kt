@@ -1198,6 +1198,27 @@ internal fun DemoToolsSheet(
                         label = { Text("Connecting", style = MaterialTheme.typography.labelMedium) },
                     )
                     FilterChip(
+                        selected = activePreview is ExchangeState.Done,
+                        onClick = {
+                            onPreviewHandshake(
+                                ExchangeState.Done(
+                                    CardPayload(
+                                        userId = 1234L,
+                                        fullName = "Leo Santos",
+                                        courseOrRole = "Android developer",
+                                        skills = listOf("Kotlin", "Web"),
+                                        bio = "Building offline event tools.",
+                                        socialLink = "https://github.com/leosantos",
+                                        timestamp = 0L,
+                                        sessionToken = "PREVIEW",
+                                    ),
+                                ),
+                            )
+                        },
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        label = { Text("Confirm", style = MaterialTheme.typography.labelMedium) },
+                    )
+                    FilterChip(
                         selected = activePreview is ExchangeState.Failed,
                         onClick = { onPreviewHandshake(ExchangeState.Failed("Connection timed out")) },
                         shape = RoundedCornerShape(HailoRadii.Pill),

@@ -1257,7 +1257,16 @@ fun HandshakeScreen(
     val exchangeDebug by vm.exchangeDebug.collectAsState()
     val current = previewState ?: state
 
+    val doneCardKey = (current as? ExchangeState.Done)?.card?.let { "${it.userId}:${it.fullName}:${it.timestamp}" }
+    var localConfirmed by remember(doneCardKey) { mutableStateOf(false) }
+
+    // Temporary Step 4 adapter: replace these two lambdas with backend confirm/cancel actions once added.
+    val onAddConnection: () -> Unit = { localConfirmed = true }
+    val onCancelPairing: () -> Unit = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }
+
     val announcementModifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val isPendingConfirm = current is ExchangeState.Done && !localConfirmed
+    val isFinalSuccess = current is ExchangeState.Done && localConfirmed
 
     Column(
         modifier = Modifier
@@ -1268,7 +1277,15 @@ fun HandshakeScreen(
     ) {
         if (previewState != null) {
             HailoStatusPill(
-                text = "UI preview · local state only",
+                text = "UI preview · local only",
+                containerColor = HailoColors.VerifiedContainer,
+                contentColor = HailoColors.ActiveConnection,
+                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+            )
+        }
+        if (isPendingConfirm) {
+            HailoStatusPill(
+                text = "Demo confirm · saved locally",
                 containerColor = HailoColors.VerifiedContainer,
                 contentColor = HailoColors.ActiveConnection,
                 borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
@@ -1279,14 +1296,14 @@ fun HandshakeScreen(
             is ExchangeState.Waiting -> "Waiting for #${current.peerId.toString().takeLast(4)}"
             is ExchangeState.Connecting -> "Connecting to #${current.peerId.toString().takeLast(4)}…"
             is ExchangeState.Failed -> "Exchange interrupted"
-            is ExchangeState.Done -> "Connected!"
+            is ExchangeState.Done -> if (localConfirmed) "Connection added" else "Connected!"
         }
         val subtitle = when (current) {
             ExchangeState.Idle -> "Choose Interested on a nearby peer to start."
             is ExchangeState.Waiting -> "Your card is shared only when this peer also chooses Interested."
             is ExchangeState.Connecting -> "You both agreed to exchange business cards."
             is ExchangeState.Failed -> current.reason
-            is ExchangeState.Done -> null
+            is ExchangeState.Done -> if (localConfirmed) null else "New connection…"
         }
 
         Text(
@@ -1298,11 +1315,13 @@ fun HandshakeScreen(
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
         }
 
-        HandshakeCardPair(
-            state = current,
-            myRole = user?.courseOrRole ?: "",
-            myStyle = myCardStyle,
-        )
+        if (!isFinalSuccess) {
+            HandshakeCardPair(
+                state = current,
+                myRole = user?.courseOrRole ?: "",
+                myStyle = myCardStyle,
+            )
+        }
 
         when (current) {
             ExchangeState.Idle -> Unit
@@ -1314,12 +1333,23 @@ fun HandshakeScreen(
                 HailoStatusPill(text = "NFC tap fallback · planned")
             }
             is ExchangeState.Done -> {
-                ReceivedProfile(current.card)
-                Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
-                HailoPrimaryButton(onClick = { vm.go(Screen.Saved) }) {
-                    PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(HailoSpacing.Sm))
-                    Text("View connections", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                if (!localConfirmed) {
+                    HailoPrimaryButton(onClick = onAddConnection) {
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(HailoSpacing.Sm))
+                        Text("Add connection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    HailoSecondaryButton(onClick = onCancelPairing) {
+                        Text("Cancel pairing", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else {
+                    ReceivedProfile(current.card)
+                    Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
+                    HailoPrimaryButton(onClick = { onDismissPreview?.invoke(); vm.go(Screen.Saved) }) {
+                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(HailoSpacing.Sm))
+                        Text("View connections", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -1330,10 +1360,12 @@ fun HandshakeScreen(
                 color = HailoColors.SupportingText,
             )
         }
-        HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
-            ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(HailoSpacing.Sm))
-            Text("Back to nearby", style = MaterialTheme.typography.labelLarge)
+        if (!isPendingConfirm) {
+            HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
+                ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(HailoSpacing.Sm))
+                Text("Back to nearby", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
