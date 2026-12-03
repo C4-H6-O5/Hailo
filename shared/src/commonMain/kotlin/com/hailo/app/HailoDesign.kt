@@ -1,5 +1,12 @@
 package com.hailo.app
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -18,11 +25,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -33,9 +43,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -47,6 +59,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hailo.app.exchange.ExchangeState
@@ -1671,6 +1684,221 @@ private fun ProfileLink(label: String, address: String, uri: UriHandler) {
         }
         if (failed.value) {
             Text("Couldn’t open the profile link.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+// --- Handshake Card Pair Animation (HandshakeScreen only; Badge & other screens untouched) ---
+
+@Composable
+internal fun isReducedMotion(): Boolean {
+    val scope = rememberCoroutineScope()
+    return (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
+}
+
+@Composable
+internal fun HandshakeCardPair(
+    state: ExchangeState,
+    myRole: String,
+    myStyle: CardStyle = CardStyle.Black,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = isReducedMotion()
+
+    // Base gap between the two separate cards (4.dp seam on Done so they never merge into one).
+    val targetGap = when (state) {
+        ExchangeState.Idle -> 28.dp
+        is ExchangeState.Waiting -> 26.dp
+        is ExchangeState.Connecting -> 14.dp
+        is ExchangeState.Done -> 4.dp
+        is ExchangeState.Failed -> 36.dp
+    }
+
+    val animatedBaseGap by animateDpAsState(
+        targetValue = targetGap,
+        animationSpec = if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            tween(durationMillis = 550, easing = FastOutSlowInEasing)
+        },
+        label = "handshakeBaseGap",
+    )
+
+    // Only run an infinite motion loop while Waiting with reduced motion OFF (zero idle redraws).
+    var waitingDriftDp = 0.dp
+    var waitingPulseAlpha = 0f
+    if (state is ExchangeState.Waiting && !reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "waitingPulse")
+        val drift by transition.animateFloat(
+            initialValue = -3f,
+            targetValue = 3f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "waitingDrift",
+        )
+        val pulse by transition.animateFloat(
+            initialValue = 0.14f,
+            targetValue = 0.42f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "waitingPulseAlpha",
+        )
+        waitingDriftDp = drift.dp
+        waitingPulseAlpha = pulse
+    }
+
+    val effectiveGap = (animatedBaseGap + waitingDriftDp).coerceAtLeast(4.dp)
+
+    val peerTitle = when (state) {
+        ExchangeState.Idle -> "Nearby peer"
+        is ExchangeState.Waiting -> "#${state.peerId.toString().takeLast(4)}"
+        is ExchangeState.Connecting -> "#${state.peerId.toString().takeLast(4)}"
+        is ExchangeState.Done -> state.card.fullName
+        is ExchangeState.Failed -> "Nearby peer"
+    }
+    val peerSubtitle = when (state) {
+        ExchangeState.Idle -> "Ready"
+        is ExchangeState.Waiting -> "Nearby peer"
+        is ExchangeState.Connecting -> "Nearby peer"
+        is ExchangeState.Done -> state.card.courseOrRole.ifBlank { "Connected" }
+        is ExchangeState.Failed -> "Not saved"
+    }
+
+    val pulseColor = HailoColors.PrimaryAction
+    val density = LocalDensity.current
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = HailoSpacing.Sm),
+    ) {
+        val cardWidth = ((maxWidth - 40.dp) / 2f).coerceIn(104.dp, 136.dp)
+        val cardHeight = cardWidth * 1.38f
+        val halfShiftPx = with(density) { (cardWidth / 2f + effectiveGap / 2f).toPx() }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight + 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (waitingPulseAlpha > 0f) {
+                Canvas(Modifier.matchParentSize()) {
+                    val stroke = Stroke(1.2.dp.toPx())
+                    val ringRadius = size.minDimension * 0.44f
+                    drawCircle(
+                        color = pulseColor.copy(alpha = waitingPulseAlpha * 0.65f),
+                        radius = ringRadius,
+                        center = center,
+                        style = stroke,
+                    )
+                    drawCircle(
+                        color = pulseColor.copy(alpha = waitingPulseAlpha * 0.35f),
+                        radius = ringRadius * 1.18f,
+                        center = center,
+                        style = stroke,
+                    )
+                }
+            }
+
+            HandshakeHalfCard(
+                width = cardWidth,
+                height = cardHeight,
+                title = "You",
+                subtitle = myRole.ifBlank { "Attendee" },
+                style = myStyle,
+                isLeft = true,
+                modifier = Modifier.graphicsLayer { translationX = -halfShiftPx },
+            )
+
+            HandshakeHalfCard(
+                width = cardWidth,
+                height = cardHeight,
+                title = peerTitle,
+                subtitle = peerSubtitle,
+                style = CardStyle.Black,
+                isLeft = false,
+                modifier = Modifier.graphicsLayer { translationX = halfShiftPx },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HandshakeHalfCard(
+    width: Dp,
+    height: Dp,
+    title: String,
+    subtitle: String,
+    style: CardStyle,
+    isLeft: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val markHeight = height * 0.62f
+    val markWidth = markHeight * MARK_ASPECT_RATIO
+    val scrimColor = if (style == CardStyle.White) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.50f)
+
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .clip(shape)
+            .background(cardGradient(style))
+            .border(1.dp, style.border, shape),
+    ) {
+        // Slice the symmetric twin-figure logo down its exact 50% vertical centerline so both inner arms align.
+        HailoMarkLogo(
+            style = style,
+            modifier = Modifier
+                .align(if (isLeft) Alignment.CenterEnd else Alignment.CenterStart)
+                .height(markHeight)
+                .offset(x = if (isLeft) markWidth * 0.50f else -markWidth * 0.50f),
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(height * 0.40f)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, scrimColor))),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Image(
+                painter = painterResource(style.wordmarkResource()),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(11.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 13.sp,
+                    color = style.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = style.subInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

@@ -16,6 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -160,6 +163,7 @@ fun App(
                 if (activePreview != null) {
                     HandshakeScreen(
                         vm = vm,
+                        myCardStyle = myCardStyle,
                         previewState = activePreview,
                         onDismissPreview = { previewExchange = null },
                     )
@@ -210,7 +214,7 @@ fun App(
                             },
                             ensurePermissions = ensurePermissions,
                         )
-                        Screen.Handshake -> HandshakeScreen(vm)
+                        Screen.Handshake -> HandshakeScreen(vm = vm, myCardStyle = myCardStyle)
                         Screen.Saved -> SavedScreen(vm)
                     }
                 }
@@ -1103,11 +1107,17 @@ private fun SignalRadar(peers: List<DiscoveredPeer>) {
 @Composable
 fun HandshakeScreen(
     vm: HailoViewModel,
+    myCardStyle: CardStyle = CardStyle.Black,
     previewState: ExchangeState? = null,
     onDismissPreview: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
+    val user by vm.user.collectAsState()
     val exchangeDebug by vm.exchangeDebug.collectAsState()
+    val current = previewState ?: state
+
+    val announcementModifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1123,23 +1133,41 @@ fun HandshakeScreen(
                 borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
             )
         }
-        when (val current = previewState ?: state) {
-            ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
+        when (current) {
+            ExchangeState.Idle -> {
+                Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
+                Text("Choose Interested on a nearby peer to start.", style = MaterialTheme.typography.bodyMedium)
+                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
+            }
             is ExchangeState.Waiting -> {
-                Text("Waiting for #${current.peerId.toString().takeLast(4)}", style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    text = "Waiting for #${current.peerId.toString().takeLast(4)}",
+                    style = MaterialTheme.typography.headlineLarge,
+                    modifier = announcementModifier,
+                )
+                Text("Your card is shared only when this peer also chooses Interested.", style = MaterialTheme.typography.bodyMedium)
+                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Connecting -> {
-                Text("Connecting to #${current.peerId.toString().takeLast(4)}…", style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    text = "Connecting to #${current.peerId.toString().takeLast(4)}…",
+                    style = MaterialTheme.typography.headlineLarge,
+                    modifier = announcementModifier,
+                )
+                Text("You both agreed to exchange business cards.", style = MaterialTheme.typography.bodyMedium)
+                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Failed -> {
-                Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge)
+                Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
                 Text(current.reason, style = MaterialTheme.typography.bodyMedium)
+                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 HailoStatusPill(text = "NFC tap fallback · planned")
             }
             is ExchangeState.Done -> {
-                Text("Connected!", style = MaterialTheme.typography.headlineLarge)
+                Text("Connected!", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
+                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 ReceivedProfile(current.card)
                 Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
                 HailoPrimaryButton(onClick = { vm.go(Screen.Saved) }) {
