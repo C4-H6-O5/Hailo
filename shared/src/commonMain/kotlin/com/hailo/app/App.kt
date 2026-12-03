@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -131,15 +131,16 @@ fun App(
             if (!hasJoinedEvent) {
                 joinEvent(currentEventCode)
                 delay(150)
+            } else {
+                vm.go(Screen.Nearby)
             }
             vm.simulatePeer()
             pendingSimulatePeer = false
         }
     }
 
-    val systemDark = isSystemInDarkTheme()
-    var darkThemeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val isDarkTheme = darkThemeOverride ?: systemDark
+    var isDarkTheme by rememberSaveable { mutableStateOf(true) }
+    val focusManager = LocalFocusManager.current
 
     val activePreview = previewExchange
     val showBottomNav = activePreview == null && !previewLogin && (screen == Screen.Nearby || screen == Screen.Saved)
@@ -148,6 +149,23 @@ fun App(
     HailoTheme(darkTheme = isDarkTheme) {
         Scaffold(
             containerColor = HailoColors.Background,
+            topBar = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(HailoColors.Background)
+                        .statusBarsPadding()
+                        .padding(horizontal = HailoSpacing.Lg),
+                ) {
+                    HailoTopBar(
+                        statusLabel = topStatusLabel,
+                        onOpenDemoTools = {
+                            focusManager.clearFocus(force = true)
+                            demoSheetOpen = true
+                        },
+                    )
+                }
+            },
             bottomBar = {
                 if (showBottomNav) {
                     HailoBottomNav(
@@ -166,11 +184,6 @@ fun App(
                     .padding(horizontal = HailoSpacing.Lg),
                 verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
             ) {
-                HailoTopBar(
-                    statusLabel = topStatusLabel,
-                    onOpenDemoTools = { demoSheetOpen = true },
-                )
-
                 if (activePreview != null) {
                     HandshakeScreen(
                         vm = vm,
@@ -184,7 +197,7 @@ fun App(
                         cardStyle = myCardStyle,
                         onCardStyleChange = { myCardStyleName = it.name },
                         isDarkTheme = isDarkTheme,
-                        onDarkThemeChange = { darkThemeOverride = it },
+                        onDarkThemeChange = { isDarkTheme = it },
                         forceAuthPreview = true,
                         onBackToNearby = {
                             previewLogin = false
@@ -198,7 +211,7 @@ fun App(
                             cardStyle = myCardStyle,
                             onCardStyleChange = { myCardStyleName = it.name },
                             isDarkTheme = isDarkTheme,
-                            onDarkThemeChange = { darkThemeOverride = it },
+                            onDarkThemeChange = { isDarkTheme = it },
                             onBackToNearby = { vm.go(Screen.Nearby) },
                         )
                         Screen.EventJoin -> {
@@ -238,7 +251,7 @@ fun App(
                     rejected = rejected,
                     activePreview = previewExchange,
                     isDarkTheme = isDarkTheme,
-                    onDarkThemeChange = { darkThemeOverride = it },
+                    onDarkThemeChange = { isDarkTheme = it },
                     onPreviewLogin = {
                         previewExchange = null
                         previewLogin = true
@@ -247,12 +260,14 @@ fun App(
                     onSimulatePeer = {
                         previewLogin = false
                         previewExchange = null
+                        manualEventJoin = false
                         demoSheetOpen = false
                         pendingSimulatePeer = true
                     },
                     onSimulateExchange = {
                         previewLogin = false
                         previewExchange = null
+                        manualEventJoin = false
                         demoSheetOpen = false
                         vm.simulateExchange()
                     },
@@ -261,6 +276,7 @@ fun App(
                         demoSheetOpen = false
                     },
                     onPreviewHandshake = { state ->
+                        previewLogin = false
                         previewExchange = state
                         demoSheetOpen = false
                     },

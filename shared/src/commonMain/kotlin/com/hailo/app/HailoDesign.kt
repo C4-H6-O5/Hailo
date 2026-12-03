@@ -1122,8 +1122,10 @@ internal fun DemoToolsSheet(
     onClearPreview: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = HailoColors.Surface,
         contentColor = HailoColors.PrimaryText,
     ) {
@@ -1131,9 +1133,10 @@ internal fun DemoToolsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = HailoSpacing.Xl)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "Demo tools",
@@ -1149,8 +1152,8 @@ internal fun DemoToolsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "BLE status",
@@ -1165,18 +1168,78 @@ internal fun DemoToolsSheet(
                 }
             }
 
-            HailoPrimaryButton(onClick = onSimulatePeer) {
-                Text("Simulate peer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                Button(
+                    onClick = onSimulatePeer,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HailoColors.PrimaryAction,
+                        contentColor = HailoColors.OnPrimaryAction,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Simulate peer",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSimulateExchange,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Simulate exchange",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            HailoSecondaryButton(onClick = onSimulateExchange) {
-                PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Simulate exchange", style = MaterialTheme.typography.labelLarge)
-            }
-
-            HailoSecondaryButton(onClick = onClearPeers) {
-                Text("Clear peers", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                OutlinedButton(
+                    onClick = onClearPeers,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("Clear peers", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onPreviewLogin,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text("Preview login", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
             }
 
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.65f))
@@ -1241,12 +1304,6 @@ internal fun DemoToolsSheet(
                         Text("Exit preview", color = HailoColors.PrimaryAction)
                     }
                 }
-            }
-
-            HailoSecondaryButton(onClick = onPreviewLogin) {
-                PersonIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Preview login", style = MaterialTheme.typography.labelLarge)
             }
 
             TextButton(
