@@ -1,12 +1,17 @@
 package com.hailo.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -891,7 +898,7 @@ fun NearbyScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Nearby", style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        text = "${peers.size} peers · " + if (running) "Discovery active" else "Discovery paused",
+                        text = "${peers.size} peers · " + if (running) "Finding connections…" else "Discovery paused",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -1001,7 +1008,7 @@ fun NearbyScreen(
                 }
 
                 if (radar) {
-                    SignalRadar(peers)
+                    SignalRadar(peers = peers, running = running)
                 }
 
                 Text(
@@ -1079,27 +1086,114 @@ private fun signalLabel(peer: DiscoveredPeer) = when {
 }
 
 @Composable
-private fun SignalRadar(peers: List<DiscoveredPeer>) {
+private fun SignalRadar(
+    peers: List<DiscoveredPeer>,
+    running: Boolean,
+) {
+    val reducedMotion = isReducedMotion()
+    val pingProgress = remember { Animatable(0f) }
+
+    // Lightweight expanding ring only while discovery is running and reduced motion is off.
+    LaunchedEffect(running, reducedMotion) {
+        val reduced = reducedMotion || (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
+        if (!running || reduced) {
+            pingProgress.snapTo(0f)
+            return@LaunchedEffect
+        }
+        while (true) {
+            pingProgress.snapTo(0f)
+            pingProgress.animateTo(1f, tween(durationMillis = 2200, easing = FastOutSlowInEasing))
+        }
+    }
+
     val rings = HailoColors.Outline.copy(alpha = 0.75f)
     val signal = HailoColors.ActiveConnection
     val me = HailoColors.PrimaryAction
-    Canvas(Modifier.fillMaxWidth().height(168.dp)) {
-        val radius = size.minDimension * 0.44f
-        for (i in 1..3) {
-            drawCircle(rings, radius * i / 3f, style = Stroke(1.dp.toPx()))
-        }
-        drawCircle(me.copy(alpha = 0.22f), 11.dp.toPx())
-        drawCircle(me, 5.dp.toPx())
-        for (peer in peers) {
-            val angle = (peer.userShortId % 360) * kotlin.math.PI / 180.0
-            val range = when (signalLabel(peer)) {
-                "Very close" -> 0.26f
-                "Near" -> 0.58f
-                else -> 0.88f
+    val statusText = if (running) "Finding connections…" else "Discovery paused"
+
+    Surface(
+        shape = RoundedCornerShape(HailoRadii.Card),
+        color = HailoColors.Surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (running) HailoColors.ActiveConnection.copy(alpha = 0.35f) else HailoColors.Outline,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = HailoSpacing.Sm)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (running) HailoColors.ActiveConnection else HailoColors.SupportingText.copy(alpha = 0.5f)),
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (running) HailoColors.ActiveConnection else HailoColors.SupportingText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                HailoStatusPill(
+                    text = "${peers.size} nearby",
+                    containerColor = if (running) HailoColors.VerifiedContainer else HailoColors.Background,
+                    contentColor = if (running) HailoColors.ActiveConnection else HailoColors.SupportingText,
+                    borderColor = if (running) HailoColors.ActiveConnection.copy(alpha = 0.4f) else HailoColors.Outline,
+                )
             }
-            val pos = center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (radius * range)
-            drawCircle(signal.copy(alpha = 0.25f), 8.dp.toPx(), pos)
-            drawCircle(signal, 4.dp.toPx(), pos)
+
+            Canvas(Modifier.fillMaxWidth().height(168.dp)) {
+                val radius = size.minDimension * 0.44f
+                for (i in 1..3) {
+                    drawCircle(rings, radius * i / 3f, style = Stroke(1.dp.toPx()))
+                }
+                if (running) {
+                    if (reducedMotion) {
+                        drawCircle(signal.copy(alpha = 0.32f), radius, style = Stroke(1.4.dp.toPx()))
+                    } else {
+                        val p = pingProgress.value
+                        if (p > 0f) {
+                            drawCircle(
+                                color = signal.copy(alpha = (1f - p) * 0.45f),
+                                radius = radius * (0.18f + 0.82f * p),
+                                style = Stroke(1.6.dp.toPx()),
+                            )
+                        }
+                    }
+                }
+                drawCircle(me.copy(alpha = 0.22f), 11.dp.toPx())
+                drawCircle(me, 5.dp.toPx())
+                for (peer in peers) {
+                    val angle = (peer.userShortId % 360) * kotlin.math.PI / 180.0
+                    val range = when (signalLabel(peer)) {
+                        "Very close" -> 0.26f
+                        "Near" -> 0.58f
+                        else -> 0.88f
+                    }
+                    val pos = center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (radius * range)
+                    drawCircle(signal.copy(alpha = 0.25f), 8.dp.toPx(), pos)
+                    drawCircle(signal, 4.dp.toPx(), pos)
+                }
+            }
         }
     }
 }
