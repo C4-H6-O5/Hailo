@@ -947,20 +947,75 @@ fun NearbyScreen(
                     }
                 }
 
-                if (running) {
-                    HailoSecondaryButton(onClick = { vm.stop() }) {
-                        Text(
-                            text = "Stop discovery",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                ) {
+                    if (running) {
+                        OutlinedButton(
+                            onClick = { vm.stop() },
+                            shape = RoundedCornerShape(HailoRadii.Pill),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = HailoColors.Surface,
+                                contentColor = HailoColors.PrimaryText,
+                            ),
+                            border = BorderStroke(1.dp, HailoColors.Outline),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                        ) {
+                            Text(
+                                text = "Stop Bluetooth",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { ensurePermissions { vm.start() } },
+                            shape = RoundedCornerShape(HailoRadii.Pill),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HailoColors.PrimaryAction,
+                                contentColor = HailoColors.OnPrimaryAction,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                        ) {
+                            Text(
+                                text = "Pair Bluetooth",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                } else {
-                    HailoPrimaryButton(onClick = { ensurePermissions { vm.start() } }) {
-                        Text(
-                            text = "Start discovery",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+
+                    OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            disabledContainerColor = HailoColors.DisabledContainer,
+                            disabledContentColor = HailoColors.DisabledContent,
+                        ),
+                        border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.4f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Tap NFC",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Coming soon",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -1049,16 +1104,8 @@ fun NearbyScreen(
                             verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs),
                         ) {
                             Text(
-                                text = if (running) "Nobody nearby yet" else "Ready to meet people?",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = if (running) {
-                                    "Leave discovery on while other attendees join this event."
-                                } else {
-                                    "Start discovery when you’re ready to share your skill tags with others here."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (running) "Nobody nearby yet." else "Pair Bluetooth to find nearby peers.",
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
