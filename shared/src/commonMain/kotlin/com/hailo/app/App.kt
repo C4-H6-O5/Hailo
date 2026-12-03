@@ -1133,41 +1133,46 @@ fun HandshakeScreen(
                 borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
             )
         }
+        val headline = when (current) {
+            ExchangeState.Idle -> "Ready to meet?"
+            is ExchangeState.Waiting -> "Waiting for #${current.peerId.toString().takeLast(4)}"
+            is ExchangeState.Connecting -> "Connecting to #${current.peerId.toString().takeLast(4)}…"
+            is ExchangeState.Failed -> "Exchange interrupted"
+            is ExchangeState.Done -> "Connected!"
+        }
+        val subtitle = when (current) {
+            ExchangeState.Idle -> "Choose Interested on a nearby peer to start."
+            is ExchangeState.Waiting -> "Your card is shared only when this peer also chooses Interested."
+            is ExchangeState.Connecting -> "You both agreed to exchange business cards."
+            is ExchangeState.Failed -> current.reason
+            is ExchangeState.Done -> null
+        }
+
+        Text(
+            text = headline,
+            style = MaterialTheme.typography.headlineLarge,
+            modifier = announcementModifier,
+        )
+        if (subtitle != null) {
+            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        HandshakeCardPair(
+            state = current,
+            myRole = user?.courseOrRole ?: "",
+            myStyle = myCardStyle,
+        )
+
         when (current) {
-            ExchangeState.Idle -> {
-                Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
-                Text("Choose Interested on a nearby peer to start.", style = MaterialTheme.typography.bodyMedium)
-                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
-            }
-            is ExchangeState.Waiting -> {
-                Text(
-                    text = "Waiting for #${current.peerId.toString().takeLast(4)}",
-                    style = MaterialTheme.typography.headlineLarge,
-                    modifier = announcementModifier,
-                )
-                Text("Your card is shared only when this peer also chooses Interested.", style = MaterialTheme.typography.bodyMedium)
-                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+            ExchangeState.Idle -> Unit
+            is ExchangeState.Waiting,
             is ExchangeState.Connecting -> {
-                Text(
-                    text = "Connecting to #${current.peerId.toString().takeLast(4)}…",
-                    style = MaterialTheme.typography.headlineLarge,
-                    modifier = announcementModifier,
-                )
-                Text("You both agreed to exchange business cards.", style = MaterialTheme.typography.bodyMedium)
-                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Failed -> {
-                Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
-                Text(current.reason, style = MaterialTheme.typography.bodyMedium)
-                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 HailoStatusPill(text = "NFC tap fallback · planned")
             }
             is ExchangeState.Done -> {
-                Text("Connected!", style = MaterialTheme.typography.headlineLarge, modifier = announcementModifier)
-                HandshakeCardPair(state = current, myRole = user?.courseOrRole ?: "", myStyle = myCardStyle)
                 ReceivedProfile(current.card)
                 Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
                 HailoPrimaryButton(onClick = { vm.go(Screen.Saved) }) {

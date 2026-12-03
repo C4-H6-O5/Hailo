@@ -1,11 +1,7 @@
 package com.hailo.app
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -25,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,12 +39,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -76,9 +73,14 @@ import hailo.shared.generated.resources.logo_mark_white
 import hailo.shared.generated.resources.logo_wordmark_black
 import hailo.shared.generated.resources.logo_wordmark_white
 import hailo.shared.generated.resources.mochiy_pop_one_regular
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.PI
+import kotlin.math.sin
 
 // Flip to false before final demo to hide the visible button while keeping HaiLO long-press active.
 internal const val SHOW_DEMO_TOOLS_BUTTON = true
@@ -1696,6 +1698,31 @@ internal fun isReducedMotion(): Boolean {
     return (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
 }
 
+private fun handshakeStaticGap(state: ExchangeState): Float = when (state) {
+    ExchangeState.Idle -> 28f
+    is ExchangeState.Waiting -> 26f
+    is ExchangeState.Connecting -> 10f
+    is ExchangeState.Done -> 4f
+    is ExchangeState.Failed -> 36f
+}
+
+private fun DrawScope.drawFourPointSparkle(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color,
+) {
+    if (radius <= 0.5f) return
+    path.reset()
+    path.moveTo(center.x, center.y - radius)
+    path.quadraticTo(center.x, center.y, center.x + radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y + radius)
+    path.quadraticTo(center.x, center.y, center.x - radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y - radius)
+    path.close()
+    drawPath(path, color)
+}
+
 @Composable
 internal fun HandshakeCardPair(
     state: ExchangeState,
@@ -1705,53 +1732,123 @@ internal fun HandshakeCardPair(
 ) {
     val reducedMotion = isReducedMotion()
 
-    // Base gap between the two separate cards (4.dp seam on Done so they never merge into one).
-    val targetGap = when (state) {
-        ExchangeState.Idle -> 28.dp
-        is ExchangeState.Waiting -> 26.dp
-        is ExchangeState.Connecting -> 14.dp
-        is ExchangeState.Done -> 4.dp
-        is ExchangeState.Failed -> 36.dp
+    // Initial gap lets direct Demo previews (Connecting, Done, Failed) show natural entry motion.
+    val initialGap = remember {
+        when {
+            reducedMotion -> handshakeStaticGap(state)
+            state is ExchangeState.Connecting -> 22f
+            state is ExchangeState.Done -> 24f
+            state is ExchangeState.Failed -> 22f
+            else -> handshakeStaticGap(state)
+        }
+    }
+    val gapAnim = remember { Animatable(initialGap) }
+    val pulseAnim = remember { Animatable(if (state is ExchangeState.Connecting && reducedMotion) 0.20f else 0f) }
+    val settleScale = remember { Animatable(1f) }
+    val finishProgress = remember { Animatable(if (state is ExchangeState.Done && reducedMotion) 1f else 0f) }
+    val revealAlpha = remember { Animatable(if (state is ExchangeState.Done && reducedMotion) 1f else 0f) }
+    val sparklePath = remember { Path() }
+
+    val stateKey = when (state) {
+        ExchangeState.Idle -> "idle"
+        is ExchangeState.Waiting -> "waiting:${state.peerId}"
+        is ExchangeState.Connecting -> "connecting:${state.peerId}"
+        is ExchangeState.Done -> "done:${state.card.fullName}:${state.card.courseOrRole}"
+        is ExchangeState.Failed -> "failed:${state.reason}"
     }
 
-    val animatedBaseGap by animateDpAsState(
-        targetValue = targetGap,
-        animationSpec = if (reducedMotion) {
-            tween(durationMillis = 0)
-        } else {
-            tween(durationMillis = 550, easing = FastOutSlowInEasing)
-        },
-        label = "handshakeBaseGap",
-    )
+    // Drive motion only while active; Idle, Failed, reduced-motion, and settled Done exit with zero redraws.
+    LaunchedEffect(stateKey, reducedMotion) {
+        val reduced = reducedMotion || (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
+        if (reduced) {
+            gapAnim.snapTo(handshakeStaticGap(state))
+            pulseAnim.snapTo(if (state is ExchangeState.Connecting) 0.20f else 0f)
+            settleScale.snapTo(1f)
+            finishProgress.snapTo(if (state is ExchangeState.Done) 1f else 0f)
+            revealAlpha.snapTo(if (state is ExchangeState.Done) 1f else 0f)
+            return@LaunchedEffect
+        }
 
-    // Only run an infinite motion loop while Waiting with reduced motion OFF (zero idle redraws).
-    var waitingDriftDp = 0.dp
-    var waitingPulseAlpha = 0f
-    if (state is ExchangeState.Waiting && !reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "waitingPulse")
-        val drift by transition.animateFloat(
-            initialValue = -3f,
-            targetValue = 3f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "waitingDrift",
-        )
-        val pulse by transition.animateFloat(
-            initialValue = 0.14f,
-            targetValue = 0.42f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "waitingPulseAlpha",
-        )
-        waitingDriftDp = drift.dp
-        waitingPulseAlpha = pulse
+        when (state) {
+            ExchangeState.Idle -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                if (gapAnim.value != 28f) {
+                    gapAnim.animateTo(28f, tween(durationMillis = 450, easing = FastOutSlowInEasing))
+                }
+            }
+            is ExchangeState.Waiting -> {
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                coroutineScope {
+                    launch {
+                        while (true) {
+                            gapAnim.animateTo(23f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                            gapAnim.animateTo(29f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    launch {
+                        pulseAnim.snapTo(0.14f)
+                        while (true) {
+                            pulseAnim.animateTo(0.42f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                            pulseAnim.animateTo(0.14f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                        }
+                    }
+                }
+            }
+            is ExchangeState.Connecting -> {
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                coroutineScope {
+                    // Indeterminate smooth closing-in motion without touching until Done.
+                    launch {
+                        while (true) {
+                            gapAnim.animateTo(7f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                            gapAnim.animateTo(18f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    launch {
+                        while (true) {
+                            pulseAnim.animateTo(0.38f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                            pulseAnim.animateTo(0.08f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                        }
+                    }
+                }
+            }
+            is ExchangeState.Done -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                val glideMs = (((gapAnim.value - 4f).coerceAtLeast(0f) / 20f) * 650f).toInt().coerceIn(360, 700)
+                gapAnim.animateTo(4f, tween(durationMillis = glideMs, easing = FastOutSlowInEasing))
+                coroutineScope {
+                    launch {
+                        settleScale.animateTo(1.032f, tween(durationMillis = 140, easing = FastOutSlowInEasing))
+                        settleScale.animateTo(1.0f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+                    }
+                    launch {
+                        finishProgress.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+                    }
+                    launch {
+                        delay(140)
+                        revealAlpha.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
+                    }
+                }
+            }
+            is ExchangeState.Failed -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                gapAnim.animateTo(36f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+            }
+        }
     }
-
-    val effectiveGap = (animatedBaseGap + waitingDriftDp).coerceAtLeast(4.dp)
 
     val peerTitle = when (state) {
         ExchangeState.Idle -> "Nearby peer"
@@ -1769,7 +1866,7 @@ internal fun HandshakeCardPair(
     }
 
     val pulseColor = HailoColors.PrimaryAction
-    val density = LocalDensity.current
+    val connectGlowColor = HailoColors.ActiveConnection
 
     BoxWithConstraints(
         modifier = modifier
@@ -1778,30 +1875,55 @@ internal fun HandshakeCardPair(
     ) {
         val cardWidth = ((maxWidth - 40.dp) / 2f).coerceIn(104.dp, 136.dp)
         val cardHeight = cardWidth * 1.38f
-        val halfShiftPx = with(density) { (cardWidth / 2f + effectiveGap / 2f).toPx() }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(cardHeight + 16.dp),
+                .height(cardHeight + 16.dp)
+                .graphicsLayer {
+                    val s = settleScale.value
+                    scaleX = s
+                    scaleY = s
+                },
             contentAlignment = Alignment.Center,
         ) {
-            if (waitingPulseAlpha > 0f) {
+            if (state is ExchangeState.Waiting && !reducedMotion) {
                 Canvas(Modifier.matchParentSize()) {
-                    val stroke = Stroke(1.2.dp.toPx())
-                    val ringRadius = size.minDimension * 0.44f
-                    drawCircle(
-                        color = pulseColor.copy(alpha = waitingPulseAlpha * 0.65f),
-                        radius = ringRadius,
-                        center = center,
-                        style = stroke,
-                    )
-                    drawCircle(
-                        color = pulseColor.copy(alpha = waitingPulseAlpha * 0.35f),
-                        radius = ringRadius * 1.18f,
-                        center = center,
-                        style = stroke,
-                    )
+                    val alpha = pulseAnim.value
+                    if (alpha > 0f) {
+                        val stroke = Stroke(1.2.dp.toPx())
+                        val ringRadius = size.minDimension * 0.44f
+                        drawCircle(
+                            color = pulseColor.copy(alpha = alpha * 0.65f),
+                            radius = ringRadius,
+                            center = center,
+                            style = stroke,
+                        )
+                        drawCircle(
+                            color = pulseColor.copy(alpha = alpha * 0.35f),
+                            radius = ringRadius * 1.18f,
+                            center = center,
+                            style = stroke,
+                        )
+                    }
+                }
+            } else if (state is ExchangeState.Connecting) {
+                Canvas(Modifier.matchParentSize()) {
+                    val alpha = pulseAnim.value
+                    if (alpha > 0f) {
+                        val cardH = cardHeight.toPx()
+                        val glowCenter = Offset(center.x, center.y + cardH * 0.025f)
+                        val glowRadius = cardWidth.toPx() * 0.44f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(connectGlowColor.copy(alpha = alpha), Color.Transparent),
+                                center = glowCenter,
+                                radius = glowRadius,
+                            ),
+                            radius = glowRadius,
+                            center = glowCenter,
+                        )
+                    }
                 }
             }
 
@@ -1812,7 +1934,9 @@ internal fun HandshakeCardPair(
                 subtitle = myRole.ifBlank { "Attendee" },
                 style = myStyle,
                 isLeft = true,
-                modifier = Modifier.graphicsLayer { translationX = -halfShiftPx },
+                modifier = Modifier.graphicsLayer {
+                    translationX = -((cardWidth.toPx() + gapAnim.value.dp.toPx()) / 2f)
+                },
             )
 
             HandshakeHalfCard(
@@ -1822,8 +1946,80 @@ internal fun HandshakeCardPair(
                 subtitle = peerSubtitle,
                 style = CardStyle.Black,
                 isLeft = false,
-                modifier = Modifier.graphicsLayer { translationX = halfShiftPx },
+                textAlpha = { if (state is ExchangeState.Done) revealAlpha.value else 1f },
+                modifier = Modifier.graphicsLayer {
+                    translationX = (cardWidth.toPx() + gapAnim.value.dp.toPx()) / 2f
+                },
             )
+
+            if (state is ExchangeState.Done) {
+                Canvas(Modifier.matchParentSize()) {
+                    val p = finishProgress.value
+                    if (p > 0f) {
+                        val bloom = sin(p * PI.toFloat()).coerceAtLeast(0f)
+                        val cardW = cardWidth.toPx()
+                        val cardH = cardHeight.toPx()
+                        val handCenter = Offset(center.x, center.y + cardH * 0.025f)
+
+                        // Soft glow centered where the two reaching hands meet across the 4.dp seam.
+                        val glowRadius = cardW * (0.24f + 0.14f * bloom)
+                        val glowAlpha = (bloom * 0.40f + p * 0.22f).coerceIn(0f, 0.55f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    pulseColor.copy(alpha = glowAlpha),
+                                    connectGlowColor.copy(alpha = glowAlpha * 0.45f),
+                                    Color.Transparent,
+                                ),
+                                center = handCenter,
+                                radius = glowRadius,
+                            ),
+                            radius = glowRadius,
+                            center = handCenter,
+                        )
+                        if (bloom > 0.02f) {
+                            val coreRadius = cardW * 0.10f * bloom
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White.copy(alpha = bloom * 0.42f), Color.Transparent),
+                                    center = handCenter,
+                                    radius = coreRadius.coerceAtLeast(1f),
+                                ),
+                                radius = coreRadius,
+                                center = handCenter,
+                            )
+                        }
+
+                        // Three crisp 4-point sparkles clamped safely inside small phone bounds.
+                        val pairHalfW = cardW + 2.dp.toPx()
+                        val leftX = (center.x - pairHalfW - 10.dp.toPx()).coerceAtLeast(8.dp.toPx())
+                        val rightX = (center.x + pairHalfW + 10.dp.toPx()).coerceAtMost(size.width - 8.dp.toPx())
+                        val rightLowerX = (center.x + pairHalfW + 8.dp.toPx()).coerceAtMost(size.width - 7.dp.toPx())
+                        val sparkAlpha = (p * 1.35f).coerceIn(0f, 0.88f)
+                        val sparkScale = 0.35f + 0.65f * p + 0.16f * bloom
+                        val sparkColor = pulseColor.copy(alpha = sparkAlpha)
+
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(leftX, center.y - cardH * 0.30f),
+                            radius = 6.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(rightX, center.y - cardH * 0.06f),
+                            radius = 5.5.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(rightLowerX, center.y + cardH * 0.32f),
+                            radius = 4.5.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1836,6 +2032,7 @@ private fun HandshakeHalfCard(
     subtitle: String,
     style: CardStyle,
     isLeft: Boolean,
+    textAlpha: () -> Float = { 1f },
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -1879,7 +2076,10 @@ private fun HandshakeHalfCard(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.height(11.dp),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(
+                modifier = Modifier.graphicsLayer { alpha = textAlpha() },
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
