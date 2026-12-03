@@ -8,8 +8,7 @@ class IosProximityScanner : ProximityScanner {
 
     override fun start(
         myPacket: BlePacket,
-        eventKey: ByteArray?,
-        myName: String,
+        eventSecret: String,
         onHit: (ScanHit) -> Unit,
     ) {
         // TODO: CoreBluetooth advertising and scanning

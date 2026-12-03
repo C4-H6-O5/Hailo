@@ -7,7 +7,7 @@ sealed interface ExchangeState {
     data object Idle : ExchangeState
     data class Waiting(val peerId: Long) : ExchangeState      // I'm interested, peer hasn't accepted yet
     data class Connecting(val peerId: Long) : ExchangeState
-    data class Done(val card: CardPayload) : ExchangeState
+    data class Done(val card: CardPayload, val channel: String = "MUTUAL_SWIPE") : ExchangeState
     data class Failed(val reason: String) : ExchangeState
 }
 
@@ -16,6 +16,7 @@ interface CardExchanger {
     val debugInfo: StateFlow<String>
     fun start(
         myId: Long,
+        eventSecret: String,
         myCard: suspend () -> CardPayload,
         isInterestedIn: suspend (peerId: Long) -> Boolean,
         onCardReceived: suspend (card: CardPayload, receivedAtMs: Long) -> Unit,

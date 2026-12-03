@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.hailo.app.cloud.EventAuthClient
 import com.hailo.app.cloud.SyncManager
 import com.hailo.app.cloud.SyncState
-import com.hailo.app.crypto.EventCrypto
 import com.hailo.app.data.*
 import com.hailo.app.exchange.CardExchanger
 import com.hailo.app.exchange.ExchangeState
@@ -53,7 +52,7 @@ class HailoViewModel(
     val myIdTail: String get() = myId.toString().takeLast(4)
     private var mySkillMask = Skills.KOTLIN
     private val eventHash = MutableStateFlow(0)
-    private var currentEventKey: ByteArray? = null
+    private var currentEventSecret: String = DEFAULT_EVENT_SECRET
     private val notifiedPeers = mutableSetOf<Long>()
 
     val user: StateFlow<User?> = dao.observeUser()
@@ -89,9 +88,6 @@ class HailoViewModel(
     private var rejectedCount = 0
     private val _rejected = MutableStateFlow("0")
     val rejected: StateFlow<String> = _rejected
-
-    private val _peerNames = MutableStateFlow<Map<Long, String>>(emptyMap())
-    val peerNames: StateFlow<Map<Long, String>> = _peerNames
 
     private val connectedPeerIds: StateFlow<Set<Long>> = eventHash
         .flatMapLatest { dao.observeConnectedPeerIds(it) }
@@ -154,7 +150,7 @@ class HailoViewModel(
         viewModelScope.launch {
             nfcExchanger.state.collect { state ->
                 if (state is NfcState.Done) {
-                    _demoExchange.value = ExchangeState.Done(state.card)
+                    _demoExchange.value = ExchangeState.Done(state.card, "NFC_TAP")
                     _screen.value = Screen.Handshake
                 }
             }
@@ -176,13 +172,18 @@ class HailoViewModel(
         dao.upsertUser(User(myId, name, role, skillMask, bio, link, accentColor))
         if (_running.value) {
             scanner.stop()
-            startScannerLocked(name)
+            startScannerLocked()
         }
         go(Screen.EventJoin)
     }
 
     fun joinEvent(code: String, lookingMask: Int = _lookingForMask.value) = viewModelScope.launch {
         val verified = eventAuth.resolveEvent(code)
+        val switchedEvent = eventHash.value != 0 && eventHash.value != verified.eventHash
+        if (switchedEvent) {
+            // Stop discovery and reset handshake replay caches whenever switching events.
+            stop()
+        }
         val event = Event(
             code = verified.code,
             eventHash = verified.eventHash,
@@ -191,15 +192,11 @@ class HailoViewModel(
             lookingForMask = lookingMask,
         )
         dao.upsertEvent(event)
-        currentEventKey = verified.key16
+        currentEventSecret = verified.eventSecret
         _currentEvent.value = event
         _lookingForMask.value = lookingMask
         eventHash.value = verified.eventHash
         notifiedPeers.clear()
-        if (_running.value) {
-            scanner.stop()
-            startScannerLocked()
-        }
         go(Screen.Nearby)
     }
 
@@ -213,33 +210,29 @@ class HailoViewModel(
         _running.value = true
     }
 
-    private fun startScannerLocked(myNameOverride: String? = null) {
-        val key = currentEventKey ?: _currentEvent.value?.code?.let { EventCrypto.deriveEventKey(it) }
-        val myName = myNameOverride ?: user.value?.fullName.orEmpty()
+    private fun activeEventSecret(): String =
+        currentEventSecret.ifBlank { _currentEvent.value?.code ?: DEFAULT_EVENT_SECRET }
+
+    private fun startScannerLocked() {
+        val secret = activeEventSecret()
         val packet = BlePacket(eventHash.value, myId, mySkillMask, Random.nextInt())
-        scanner.start(packet, key, myName) { hit ->
+        scanner.start(packet, secret) { hit ->
             val minRssi = _rssiMin.value
             val valid = hit.rssi >= minRssi && hit.packet.eventHash == eventHash.value
             if (valid) {
                 val peerId = hit.packet.userShortId
-                hit.peerName?.let { name ->
-                    _peerNames.update { current ->
-                        if (current[peerId] == name) current else current + (peerId to name)
-                    }
-                }
                 if (peerId in connectedPeerIds.value) return@start
                 viewModelScope.launch {
                     savePeer(peerId, hit.packet.skillMask, hit.rssi, hit.timestampMs)
                     val overlap = hit.packet.skillMask and _lookingForMask.value
                     if (overlap != 0 && notifiedPeers.add(peerId)) {
-                        notifier.notifyMatch(peerId, _peerNames.value[peerId] ?: hit.peerName, Skills.names(overlap))
+                        notifier.notifyMatch(peerId, Skills.names(overlap))
                     }
                 }
             } else {
                 rejectedCount++
                 val mismatch = hit.packet.eventHash != eventHash.value
                 _rejected.value = "$rejectedCount (last: rssi=${hit.rssi} event mismatch=$mismatch)"
-                println("Hailo rejected: rssi=${hit.rssi} event=${hit.packet.eventHash} mine=${eventHash.value}")
             }
         }
     }
@@ -262,16 +255,13 @@ class HailoViewModel(
 
     private suspend fun recordConnection(card: CardPayload, method: String, at: Long) {
         val currentHash = eventHash.value
-        if (card.fullName.isNotBlank()) {
-            _peerNames.update { it + (card.userId to card.fullName) }
-        }
         if (dao.countLogsForPeer(card.userId, currentHash) == 0) {
             dao.insertLog(
                 ConnectionLog(
                     peerShortId = card.userId,
                     eventHash = currentHash,
                     method = method,
-                    cardJson = EventCrypto.encryptAtRest(card.toJson()),
+                    cardJson = card.toJson(),
                     timestamp = at,
                 )
             )
@@ -283,6 +273,7 @@ class HailoViewModel(
     private fun wireExchanger() {
         exchanger.start(
             myId = myId,
+            eventSecret = activeEventSecret(),
             myCard = { buildMyCard() },
             isInterestedIn = { id -> dao.isPeerInterested(id) == true },
             onCardReceived = { card, at -> recordConnection(card, "BLE+NEARBY", at) },
@@ -293,6 +284,8 @@ class HailoViewModel(
         exchanger.cancelActive()
         if (_running.value) scanner.setScanPaused(true)
         nfcExchanger.start(
+            myId = myId,
+            eventSecret = activeEventSecret(),
             myCard = { buildMyCard() },
             onCardReceived = { card, at -> recordConnection(card, "NFC", at) },
         )
@@ -343,11 +336,9 @@ class HailoViewModel(
     fun simulatePeer() = viewModelScope.launch {
         val fakeId = Random.nextLong()
         val fakeSkills = Skills.UI_UX or Skills.FRONTEND
-        val fakeName = DEMO_PEER_NAMES[(fakeId.hashCode() and 0x7FFFFFFF) % DEMO_PEER_NAMES.size]
-        _peerNames.update { it + (fakeId to fakeName) }
         savePeer(fakeId, fakeSkills, -60, 0L)
         val overlap = fakeSkills and _lookingForMask.value
-        if (overlap != 0) notifier.notifyMatch(fakeId, fakeName, Skills.names(overlap))
+        if (overlap != 0) notifier.notifyMatch(fakeId, Skills.names(overlap))
     }
 
     // Demo mode: fake a completed card exchange without Nearby Connections
@@ -368,7 +359,7 @@ class HailoViewModel(
                 peerShortId = fakeId,
                 eventHash = eventHash.value,
                 method = "BLE+NEARBY",
-                cardJson = EventCrypto.encryptAtRest(card.toJson()),
+                cardJson = card.toJson(),
                 timestamp = 0L,
             )
         )
@@ -389,6 +380,6 @@ class HailoViewModel(
 
     private companion object {
         const val DEFAULT_RSSI_MIN = -80
-        val DEMO_PEER_NAMES = listOf("Jamie Santos", "Mika Reyes", "Sam Cruz", "Alex Rivera")
+        const val DEFAULT_EVENT_SECRET = "CICS-2026"
     }
 }

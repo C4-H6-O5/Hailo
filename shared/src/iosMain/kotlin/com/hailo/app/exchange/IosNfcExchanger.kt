@@ -10,6 +10,8 @@ class IosNfcExchanger : NfcExchanger {
     override val isSupported: Boolean = false
 
     override fun start(
+        myId: Long,
+        eventSecret: String,
         myCard: suspend () -> CardPayload,
         onCardReceived: suspend (CardPayload, Long) -> Unit,
     ) {

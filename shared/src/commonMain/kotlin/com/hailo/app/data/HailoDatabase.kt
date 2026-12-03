@@ -4,7 +4,6 @@ import androidx.room3.ConstructedBy
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.RoomDatabaseConstructor
-import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
@@ -25,6 +24,5 @@ expect object HailoDatabaseConstructor : RoomDatabaseConstructor<HailoDatabase> 
 
 fun buildDatabase(builder: RoomDatabase.Builder<HailoDatabase>): HailoDatabase =
     builder
-        .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()

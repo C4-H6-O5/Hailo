@@ -15,6 +15,8 @@ interface NfcExchanger {
     val state: StateFlow<NfcState>
     val isSupported: Boolean
     fun start(
+        myId: Long,
+        eventSecret: String,
         myCard: suspend () -> CardPayload,
         onCardReceived: suspend (CardPayload, Long) -> Unit,
     )

@@ -6,42 +6,44 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.util.Log
 import com.hailo.app.model.BlePacket
+import com.hailo.app.security.BlePayloadCipher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @SuppressLint("MissingPermission") // permissions are requested in MainActivity
 class AndroidProximityScanner(context: Context) : ProximityScanner {
 
     private val appContext = context.applicationContext
     private val adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     private var scanCallback: ScanCallback? = null
     private var activeScanSettings: ScanSettings? = null
     private var activeAdvertiseSettings: AdvertiseSettings? = null
     private var activeAdvertiseData: AdvertiseData? = null
-    private var activeScanResponse: AdvertiseData? = null
-    private var scanPaused = false
+    private var activeEventKey: BlePayloadCipher.EventKey? = null
+    private var activeMyPacket: BlePacket? = null
+    private var rotationJob: Job? = null
+    @Volatile private var scanPaused = false
 
     private val _status = MutableStateFlow(BleStatus())
     override val status: StateFlow<BleStatus> = _status
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            Log.d(TAG, "Advertising started")
+            Log.d(TAG, "Advertising started (encrypted 24B)")
             _status.update { it.copy(advertising = "ok") }
         }
+
         override fun onStartFailure(errorCode: Int) {
-            if (activeScanResponse != null) {
-                Log.w(TAG, "Advertising with scanResponse failed ($errorCode), retrying without name")
-                activeScanResponse = null
-                val advertiser = adapter?.bluetoothLeAdvertiser
-                val settings = activeAdvertiseSettings
-                val data = activeAdvertiseData
-                if (advertiser != null && settings != null && data != null) {
-                    runCatching { advertiser.startAdvertising(settings, data, this) }
-                    return
-                }
-            }
             Log.e(TAG, "Advertising FAILED: $errorCode")
             _status.update { it.copy(advertising = "FAILED($errorCode)") }
         }
@@ -49,56 +51,62 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
 
     override fun start(
         myPacket: BlePacket,
-        eventKey: ByteArray?,
-        myName: String,
+        eventSecret: String,
         onHit: (ScanHit) -> Unit,
     ) {
+        stopInternal(stopForeground = false)
         scanPaused = false
-        _status.update { it.copy(packetsSeen = 0) }
+        _status.value = BleStatus()
+
         val advertiser = adapter?.bluetoothLeAdvertiser
         val scanner = adapter?.bluetoothLeScanner
         if (adapter?.isEnabled != true || advertiser == null || scanner == null) {
-            Log.e(TAG, "Bluetooth off or BLE advertising unsupported " +
-                "(enabled=${adapter?.isEnabled}, advertiser=${advertiser != null})")
+            Log.e(
+                TAG,
+                "Bluetooth off or BLE advertising unsupported " +
+                    "(enabled=${adapter?.isEnabled}, advertiser=${advertiser != null})",
+            )
             _status.update {
                 it.copy(
                     advertising = "off",
-                    scanning = "off: Bluetooth disabled or BLE unsupported"
+                    scanning = "off: Bluetooth disabled or BLE unsupported",
                 )
             }
             return
         }
 
-        val payloadBytes = if (eventKey != null) myPacket.toEncryptedBytes(eventKey) else myPacket.toBytes()
+        val eventKey = BlePayloadCipher.deriveEventKey(eventSecret)
+        activeEventKey = eventKey
+        activeMyPacket = myPacket
+
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
             .setConnectable(false)
             .build()
-        val data = AdvertiseData.Builder()
-            .setIncludeDeviceName(false)
-            .setIncludeTxPowerLevel(false)
-            .addManufacturerData(COMPANY_ID, payloadBytes)
-            .build()
-        val nameBytes = BlePacket.encodeEncryptedName(myName, eventKey)
-        val scanResponse = nameBytes?.let {
-            AdvertiseData.Builder()
-                .setIncludeDeviceName(false)
-                .setIncludeTxPowerLevel(false)
-                .addManufacturerData(NAME_COMPANY_ID, it)
-                .build()
-        }
+        val data = buildAdvertiseData(eventKey, myPacket)
         activeAdvertiseSettings = settings
         activeAdvertiseData = data
-        activeScanResponse = scanResponse
-        if (scanResponse != null) {
-            advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback)
-        } else {
-            advertiser.startAdvertising(settings, data, advertiseCallback)
+        advertiser.startAdvertising(settings, data, advertiseCallback)
+
+        // Rotate the 40-bit CSPRNG BLE nonce every 12 minutes (within 10-15 min spec) to prevent passive tracking.
+        rotationJob = scope.launch {
+            while (isActive) {
+                delay(NONCE_ROTATION_INTERVAL_MS)
+                if (scanPaused || adapter.isEnabled != true) continue
+                val key = activeEventKey ?: break
+                val pkt = activeMyPacket ?: break
+                val advSettings = activeAdvertiseSettings ?: break
+                val freshData = buildAdvertiseData(key, pkt)
+                activeAdvertiseData = freshData
+                runCatching { advertiser.stopAdvertising(advertiseCallback) }
+                runCatching { advertiser.startAdvertising(advSettings, freshData, advertiseCallback) }
+                Log.d(TAG, "Rotated BLE advertisement nonce")
+            }
         }
 
         // No hardware filter: some chips handle empty-payload filters badly.
-        // We filter by manufacturer ID in the callback instead.
+        // We filter by manufacturer ID and verify Encrypt-then-MAC in the callback.
         val scanSettings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
             .build()
@@ -107,21 +115,15 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val record = result.scanRecord ?: return
                 val bytes = record.getManufacturerSpecificData(COMPANY_ID) ?: return
-                val packet = if (eventKey != null) {
-                    val rawHash = BlePacket.rawEventHash(bytes) ?: return
-                    if (rawHash != myPacket.eventHash) {
-                        BlePacket(rawHash, 0L, 0, 0)
-                    } else {
-                        BlePacket.fromEncryptedBytes(bytes, eventKey) ?: return
-                    }
-                } else {
-                    BlePacket.fromBytes(bytes) ?: return
+                val packet = BlePayloadCipher.decrypt(eventKey, bytes)
+                if (packet == null) {
+                    _status.update { it.copy(packetsRejected = it.packetsRejected + 1) }
+                    return
                 }
-                val peerName = record.getManufacturerSpecificData(NAME_COMPANY_ID)
-                    ?.let { BlePacket.decodeEncryptedName(it, eventKey) }
+                if (packet.userShortId == myPacket.userShortId) return
                 _status.update { it.copy(packetsSeen = it.packetsSeen + 1) }
-                Log.d(TAG, "Hailo packet: rssi=${result.rssi} event=${packet.eventHash} name=$peerName")
-                onHit(ScanHit(packet, result.rssi, System.currentTimeMillis(), peerName))
+                Log.d(TAG, "Hailo packet verified: rssi=${result.rssi} peer=#${packet.userShortId.toString().takeLast(4)}")
+                onHit(ScanHit(packet, result.rssi, System.currentTimeMillis()))
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -132,7 +134,7 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
         scanner.startScan(null, scanSettings, scanCallback)
         HailoForegroundService.start(appContext)
         _status.update { it.copy(scanning = "ok") }
-        Log.d(TAG, "Scan started")
+        Log.d(TAG, "Encrypted BLE scan started")
     }
 
     override fun setScanPaused(paused: Boolean) {
@@ -148,16 +150,12 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             Log.d(TAG, "BLE scan+advertise paused for Nearby handshake")
         } else if (adapter.isEnabled) {
             val advSettings = activeAdvertiseSettings
-            val advData = activeAdvertiseData
-            val scanResp = activeScanResponse
-            if (advertiser != null && advSettings != null && advData != null) {
-                runCatching {
-                    if (scanResp != null) {
-                        advertiser.startAdvertising(advSettings, advData, scanResp, advertiseCallback)
-                    } else {
-                        advertiser.startAdvertising(advSettings, advData, advertiseCallback)
-                    }
-                }
+            val key = activeEventKey
+            val pkt = activeMyPacket
+            if (advertiser != null && advSettings != null && key != null && pkt != null) {
+                val freshData = buildAdvertiseData(key, pkt)
+                activeAdvertiseData = freshData
+                runCatching { advertiser.startAdvertising(advSettings, freshData, advertiseCallback) }
             }
             activeScanSettings?.let { runCatching { scanner.startScan(null, it, cb) } }
             _status.update { it.copy(scanning = "ok") }
@@ -166,21 +164,42 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
     }
 
     override fun stop() {
+        stopInternal(stopForeground = true)
+        _status.value = BleStatus()
+    }
+
+    private fun stopInternal(stopForeground: Boolean) {
+        rotationJob?.cancel()
+        rotationJob = null
         scanPaused = false
         activeScanSettings = null
         activeAdvertiseSettings = null
         activeAdvertiseData = null
-        activeScanResponse = null
-        adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback)
-        scanCallback?.let { adapter?.bluetoothLeScanner?.stopScan(it) }
+        activeEventKey = null
+        activeMyPacket = null
+        runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+        scanCallback?.let { cb -> runCatching { adapter?.bluetoothLeScanner?.stopScan(cb) } }
         scanCallback = null
-        HailoForegroundService.stop(appContext)
-        _status.value = BleStatus()
+        if (stopForeground) {
+            HailoForegroundService.stop(appContext)
+        }
+    }
+
+    private fun buildAdvertiseData(
+        eventKey: BlePayloadCipher.EventKey,
+        packet: BlePacket,
+    ): AdvertiseData {
+        val encrypted = BlePayloadCipher.encrypt(eventKey, packet)
+        return AdvertiseData.Builder()
+            .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
+            .addManufacturerData(COMPANY_ID, encrypted)
+            .build()
     }
 
     private companion object {
         const val TAG = "Hailo"
         const val COMPANY_ID = 0xFFFF // reserved for testing
-        const val NAME_COMPANY_ID = 0xFFFE // encrypted peer display name in scan response
+        const val NONCE_ROTATION_INTERVAL_MS = 12L * 60_000L // 12 min (spec: 10–15 min)
     }
 }

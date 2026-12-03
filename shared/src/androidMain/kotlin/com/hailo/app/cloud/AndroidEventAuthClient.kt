@@ -42,11 +42,12 @@ class AndroidEventAuthClient : EventAuthClient {
                     val rows = json.decodeFromString<List<RemoteEventRow>>(body)
                     val row = rows.firstOrNull() ?: return@runCatching fallback
                     val cleanCode = row.code.trim().uppercase()
+                    val secret = row.secret_key?.trim()?.takeIf { it.isNotEmpty() } ?: cleanCode
                     VerifiedEvent(
                         code = cleanCode,
-                        eventHash = cleanCode.hashCode(),
+                        eventHash = EventCrypto.eventHash(secret),
                         name = row.name.ifBlank { fallback.name },
-                        key16 = EventCrypto.deriveEventKey(row.secret_key?.takeIf { it.isNotBlank() } ?: cleanCode),
+                        eventSecret = secret,
                         verifiedOnline = true,
                     )
                 } finally {

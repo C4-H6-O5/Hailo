@@ -46,6 +46,7 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.work.runtime.ktx)
             implementation(libs.play.services.nearby)
+            implementation(libs.sqlcipher.android)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)

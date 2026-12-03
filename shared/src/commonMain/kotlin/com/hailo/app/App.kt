@@ -906,7 +906,6 @@ fun NearbyScreen(
     ensurePermissions: (() -> Unit) -> Unit,
 ) {
     val peers by vm.peers.collectAsState()
-    val peerNames by vm.peerNames.collectAsState()
     val running by vm.running.collectAsState()
     val exchange by vm.exchangeState.collectAsState()
     val currentEvent by vm.currentEvent.collectAsState()
@@ -1121,7 +1120,7 @@ fun NearbyScreen(
 
                 when (val state = exchange) {
                     is ExchangeState.Waiting -> {
-                        val label = peerNames[state.peerId] ?: "#${state.peerId.toString().takeLast(4)}"
+                        val label = "#${state.peerId.toString().takeLast(4)}"
                         HailoStatusPill(
                             text = "Waiting for $label to tap Interested",
                             containerColor = HailoColors.SelectedContainer,
@@ -1170,7 +1169,7 @@ fun NearbyScreen(
         }
 
         items(peers, key = { it.userShortId }) { peer ->
-            val label = peerNames[peer.userShortId] ?: "#${peer.userShortId.toString().takeLast(4)}"
+            val label = "#${peer.userShortId.toString().takeLast(4)}"
             PeerListCard(
                 displayName = label,
                 signalLabel = signalLabel(peer),
@@ -1223,7 +1222,6 @@ fun HandshakeScreen(
     onDismissPreview: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
-    val peerNames by vm.peerNames.collectAsState()
     val exchangeDebug by vm.exchangeDebug.collectAsState()
     val nfcState by vm.nfcState.collectAsState()
     Column(
@@ -1244,12 +1242,12 @@ fun HandshakeScreen(
         when (val current = previewState ?: state) {
             ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
             is ExchangeState.Waiting -> {
-                val label = peerNames[current.peerId] ?: "#${current.peerId.toString().takeLast(4)}"
+                val label = "#${current.peerId.toString().takeLast(4)}"
                 Text("Waiting for $label", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             is ExchangeState.Connecting -> {
-                val label = peerNames[current.peerId] ?: "#${current.peerId.toString().takeLast(4)}"
+                val label = "#${current.peerId.toString().takeLast(4)}"
                 Text("Connecting to $label…", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }

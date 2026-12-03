@@ -6,7 +6,7 @@ data class VerifiedEvent(
     val code: String,
     val eventHash: Int,
     val name: String,
-    val key16: ByteArray,
+    val eventSecret: String,
     val verifiedOnline: Boolean,
 )
 
@@ -19,9 +19,9 @@ fun offlineVerifiedEvent(rawCode: String): VerifiedEvent {
     val name = if (code == "CICS-2026") "CICS Tech Summit" else code
     return VerifiedEvent(
         code = code,
-        eventHash = code.hashCode(),
+        eventHash = EventCrypto.eventHash(code),
         name = name,
-        key16 = EventCrypto.deriveEventKey(code),
+        eventSecret = code,
         verifiedOnline = false,
     )
 }

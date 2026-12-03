@@ -10,6 +10,7 @@ class IosCardExchanger : CardExchanger {
 
     override fun start(
         myId: Long,
+        eventSecret: String,
         myCard: suspend () -> CardPayload,
         isInterestedIn: suspend (peerId: Long) -> Boolean,
         onCardReceived: suspend (card: CardPayload, receivedAtMs: Long) -> Unit,

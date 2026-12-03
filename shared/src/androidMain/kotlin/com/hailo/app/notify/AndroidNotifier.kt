@@ -13,9 +13,9 @@ class AndroidNotifier(context: Context) : Notifier {
     private val appContext = context.applicationContext
 
     @SuppressLint("MissingPermission")
-    override fun notifyMatch(peerShortId: Long, peerName: String?, matchedSkills: List<String>) {
+    override fun notifyMatch(peerShortId: Long, matchedSkills: List<String>) {
         if (matchedSkills.isEmpty()) return
-        val label = peerName?.takeIf { it.isNotBlank() } ?: "#${peerShortId.toString().takeLast(4)}"
+        val label = "#${peerShortId.toString().takeLast(4)}"
         postHighPriority(
             id = MATCH_NOTIFICATION_BASE + (peerShortId.hashCode() and 0x0FFF),
             title = "Nearby skill match: $label",
