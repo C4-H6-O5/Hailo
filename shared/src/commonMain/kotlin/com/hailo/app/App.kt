@@ -1290,6 +1290,14 @@ fun HandshakeScreen(
                 contentColor = HailoColors.ActiveConnection,
                 borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
             )
+        } else if (isFinalSuccess) {
+            HailoStatusPill(
+                text = "Connection saved",
+                containerColor = HailoColors.VerifiedContainer,
+                contentColor = HailoColors.ActiveConnection,
+                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                leadingIcon = { CheckIcon(color = HailoColors.ActiveConnection, modifier = Modifier.size(14.dp)) },
+            )
         } else if (current is ExchangeState.Failed) {
             HailoStatusPill(
                 text = "Interrupted",
@@ -1350,8 +1358,44 @@ fun HandshakeScreen(
                         Text("Cancel pairing", style = MaterialTheme.typography.labelLarge)
                     }
                 } else {
-                    ReceivedProfile(current.card)
-                    Text("Connection saved on this phone.", style = MaterialTheme.typography.bodyMedium)
+                    val mySkills = remember(user?.skillMask) {
+                        user?.let { Skills.names(it.skillMask) } ?: emptyList()
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "YOUR CARD",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.SupportingText,
+                            )
+                            HailoStatusPill(
+                                text = "Connected",
+                                containerColor = HailoColors.VerifiedContainer,
+                                contentColor = HailoColors.ActiveConnection,
+                                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.4f),
+                            )
+                        }
+                        Badge(
+                            name = user?.fullName?.ifBlank { "You" } ?: "You",
+                            role = user?.courseOrRole ?: "",
+                            skills = mySkills,
+                            style = myCardStyle,
+                            showBrandHeader = false,
+                            showInitials = true,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {
+                        Text(
+                            text = "NEW CONNECTION",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HailoColors.SupportingText,
+                        )
+                        ReceivedProfile(current.card)
+                    }
                     HailoPrimaryButton(onClick = { onDismissPreview?.invoke(); vm.go(Screen.Saved) }) {
                         PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(HailoSpacing.Sm))
