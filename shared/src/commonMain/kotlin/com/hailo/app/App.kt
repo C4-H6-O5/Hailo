@@ -115,6 +115,7 @@ fun App(
     LaunchedEffect(exchangeState) {
         if (exchangeState is ExchangeState.Waiting ||
             exchangeState is ExchangeState.Connecting ||
+            exchangeState is ExchangeState.Confirming ||
             exchangeState is ExchangeState.Done ||
             exchangeState is ExchangeState.Failed
         ) {
@@ -1575,10 +1576,60 @@ fun HandshakeScreen(
                 Text("Connecting to $label…", style = MaterialTheme.typography.headlineLarge)
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
-                    text = "Verifying 30-second handshake token before sharing cards…",
+                    text = "Verifying 30-second handshake token before revealing name & role…",
                     style = MaterialTheme.typography.bodySmall,
                     color = HailoColors.SupportingText,
                 )
+            }
+            is ExchangeState.Confirming -> {
+                val preview = current.preview
+                var secondsLeft by remember(preview.userId) { mutableStateOf(30) }
+                LaunchedEffect(preview.userId) {
+                    while (secondsLeft > 0) {
+                        delay(1_000L)
+                        secondsLeft--
+                    }
+                }
+                Text("Confirm connection?", style = MaterialTheme.typography.headlineLarge)
+                HailoStatusPill(
+                    text = if (current.localAccepted) {
+                        "Waiting for ${preview.fullName} to accept · ${secondsLeft}s"
+                    } else {
+                        "Token verified · ${secondsLeft}s to respond"
+                    },
+                    containerColor = HailoColors.VerifiedContainer,
+                    contentColor = HailoColors.ActiveConnection,
+                    borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                )
+                Badge(
+                    name = preview.fullName,
+                    role = preview.courseOrRole,
+                    skills = preview.skills,
+                    style = cardStyleFromAccent(preview.accentColor),
+                    showBrandHeader = false,
+                    showInitials = true,
+                )
+                Text(
+                    text = "Only name, role, and skills are shown here. Your bio and social link are shared and saved only if you both accept.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
+                if (current.localAccepted) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    HailoPrimaryButton(onClick = { vm.acceptMatch() }) {
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(HailoSpacing.Sm))
+                        Text("Accept & share card", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    HailoSecondaryButton(onClick = { vm.declineMatch(preview.userId) }) {
+                        Text(
+                            text = "Reject",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
             is ExchangeState.Failed -> {
                 Text("Exchange interrupted", style = MaterialTheme.typography.headlineLarge)

@@ -54,6 +54,11 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
     @Volatile private var activeEndpointId: String? = null
     @Volatile private var exchangeCompleted = false
     @Volatile private var peerTokenVerified = false
+    @Volatile private var verifiedIssuedAtMs: Long = 0L
+    @Volatile private var pendingPreview: PeerPreview? = null
+    @Volatile private var localAccepted = false
+    @Volatile private var peerAccepted = false
+    @Volatile private var cardSendStarted = false
     @Volatile private var sentCard = false
     @Volatile private var receivedCard = false
     @Volatile private var requestingConnection = false
@@ -73,6 +78,8 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
 
             when {
                 text.startsWith(TOKEN_PREFIX) -> handlePeerToken(endpointId, text.removePrefix(TOKEN_PREFIX))
+                text.startsWith(PREVIEW_PREFIX) -> handlePeerPreview(endpointId, text.removePrefix(PREVIEW_PREFIX))
+                text.startsWith(DECISION_PREFIX) -> handlePeerDecision(endpointId, text.removePrefix(DECISION_PREFIX))
                 text.startsWith(CARD_PREFIX) -> handlePeerCard(endpointId, text.removePrefix(CARD_PREFIX))
                 else -> {
                     Log.w(TAG, "Rejected unrecognized handshake frame from $endpointId")
@@ -107,24 +114,27 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
             }
             is HandshakeTokenManager.VerificationResult.Valid -> {
                 peerTokenVerified = true
-                _debugInfo.value = "token verified, sending card"
+                verifiedIssuedAtMs = result.handshake.issuedAtMs
+                _debugInfo.value = "token verified, sending preview"
+                // Step 2: send Name + Role + Skills preview only (no bio or socialLink yet).
                 scope.launch {
                     val card = cardProvider?.invoke() ?: return@launch
-                    val stamped = card.copy(
-                        timestamp = result.handshake.issuedAtMs,
-                        sessionToken = CHANNEL_MUTUAL_SWIPE,
+                    val preview = PeerPreview(
+                        userId = card.userId,
+                        fullName = card.fullName,
+                        courseOrRole = card.courseOrRole,
+                        skills = card.skills,
+                        accentColor = card.accentColor,
                     )
-                    val frame = (CARD_PREFIX + stamped.toJson()).encodeToByteArray()
+                    val frame = (PREVIEW_PREFIX + preview.toJson()).encodeToByteArray()
                     connectionsClient.sendPayload(endpointId, Payload.fromBytes(frame))
                         .addOnSuccessListener {
-                            Log.d(TAG, "Verified card sent to $endpointId")
-                            sentCard = true
-                            maybeFinishConnection(endpointId)
+                            Log.d(TAG, "Preview sent to $endpointId")
                         }
                         .addOnFailureListener { e ->
-                            Log.e(TAG, "sendPayload(card) failed for $endpointId: ${statusCode(e)}", e)
+                            Log.e(TAG, "sendPayload(preview) failed for $endpointId: ${statusCode(e)}", e)
                             if (!exchangeCompleted) {
-                                failExchange("Card send failed (${statusCode(e)})", endpointId)
+                                failExchange("Preview send failed (${statusCode(e)})", endpointId)
                             }
                         }
                 }
@@ -132,10 +142,82 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
         }
     }
 
-    private fun handlePeerCard(endpointId: String, cardJson: String) {
+    private fun handlePeerPreview(endpointId: String, previewJson: String) {
         if (!peerTokenVerified) {
-            Log.w(TAG, "Blocked unverified peer card from $endpointId")
-            failExchange("Handshake verification required before exchanging cards.", endpointId)
+            Log.w(TAG, "Blocked unverified preview from $endpointId")
+            failExchange("Handshake verification required before previewing.", endpointId)
+            return
+        }
+        val preview = runCatching { peerPreviewFromJson(previewJson) }.getOrElse { e ->
+            Log.e(TAG, "Failed to decode PeerPreview from $endpointId", e)
+            failExchange("Could not read peer preview — please try again.", endpointId)
+            return
+        }
+        val expectedPeer = connectedPeerId ?: targetPeerId
+        if (expectedPeer != null && preview.userId != expectedPeer) {
+            Log.w(TAG, "Peer preview userId mismatch from $endpointId")
+            failExchange("Peer identity could not be verified — please try again.", endpointId)
+            return
+        }
+        pendingPreview = preview
+        _debugInfo.value = "preview from ${preview.fullName}, awaiting confirmation"
+        startTransferTimeout(endpointId, CONFIRM_TIMEOUT_MS, "Confirmation timed out (30s) — no card was shared.")
+        _state.value = ExchangeState.Confirming(preview, localAccepted = localAccepted)
+    }
+
+    private fun handlePeerDecision(endpointId: String, decision: String) {
+        if (!peerTokenVerified) {
+            failExchange("Handshake verification failed.", endpointId)
+            return
+        }
+        when (decision) {
+            DECISION_ACCEPT -> {
+                peerAccepted = true
+                _debugInfo.value = if (localAccepted) "both accepted, sending card" else "peer accepted, waiting for you"
+                maybeSendFullCard(endpointId)
+            }
+            DECISION_DECLINE -> {
+                val peerLabel = pendingPreview?.fullName?.takeIf { it.isNotBlank() } ?: "Peer"
+                failExchange("$peerLabel declined the connection.", endpointId)
+            }
+            else -> failExchange("Unexpected handshake response.", endpointId)
+        }
+    }
+
+    private fun maybeSendFullCard(endpointId: String) {
+        if (!peerTokenVerified || !localAccepted || !peerAccepted || exchangeCompleted) return
+        synchronized(this) {
+            if (cardSendStarted) return
+            cardSendStarted = true
+        }
+        _debugInfo.value = "mutual accept verified, sending full card"
+        startTransferTimeout(endpointId, TRANSFER_TIMEOUT_MS, "Connection timed out — please try again.")
+        scope.launch {
+            val card = cardProvider?.invoke() ?: return@launch
+            val stamped = card.copy(
+                timestamp = verifiedIssuedAtMs,
+                sessionToken = CHANNEL_MUTUAL_SWIPE,
+            )
+            val frame = (CARD_PREFIX + stamped.toJson()).encodeToByteArray()
+            connectionsClient.sendPayload(endpointId, Payload.fromBytes(frame))
+                .addOnSuccessListener {
+                    Log.d(TAG, "Verified full card sent to $endpointId")
+                    sentCard = true
+                    maybeFinishConnection(endpointId)
+                }
+                .addOnFailureListener { e ->
+                    Log.e(TAG, "sendPayload(card) failed for $endpointId: ${statusCode(e)}", e)
+                    if (!exchangeCompleted) {
+                        failExchange("Card send failed (${statusCode(e)})", endpointId)
+                    }
+                }
+        }
+    }
+
+    private fun handlePeerCard(endpointId: String, cardJson: String) {
+        if (!peerTokenVerified || !localAccepted || !peerAccepted) {
+            Log.w(TAG, "Blocked premature peer card from $endpointId (token=$peerTokenVerified local=$localAccepted peer=$peerAccepted)")
+            failExchange("Mutual acceptance is required before exchanging full cards.", endpointId)
             return
         }
         val card = runCatching { cardFromJson(cardJson) }.getOrElse { e ->
@@ -150,7 +232,7 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
             return
         }
         val now = System.currentTimeMillis()
-        Log.d(TAG, "Verified exchange took ${now - initiatedAtMs} ms")
+        Log.d(TAG, "Verified mutual exchange took ${now - initiatedAtMs} ms")
         waitJob?.cancel()
         timeoutJob?.cancel()
         retryJob?.cancel()
@@ -162,6 +244,36 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
                 .onFailure { Log.e(TAG, "onCardReceived failed", it) }
             _state.value = ExchangeState.Done(card, CHANNEL_MUTUAL_SWIPE)
             maybeFinishConnection(endpointId)
+        }
+    }
+
+    override fun respondToMatch(accept: Boolean) {
+        val ep = activeEndpointId ?: return
+        val preview = pendingPreview ?: return
+        if (exchangeCompleted) return
+
+        if (accept) {
+            if (localAccepted) return
+            localAccepted = true
+            _state.value = ExchangeState.Confirming(preview, localAccepted = true)
+            _debugInfo.value = if (peerAccepted) "both accepted, sending card" else "accepted, waiting for peer"
+            val frame = (DECISION_PREFIX + DECISION_ACCEPT).encodeToByteArray()
+            connectionsClient.sendPayload(ep, Payload.fromBytes(frame))
+                .addOnSuccessListener { maybeSendFullCard(ep) }
+                .addOnFailureListener { e ->
+                    Log.e(TAG, "sendPayload(accept) failed for $ep: ${statusCode(e)}", e)
+                    if (!exchangeCompleted) failExchange("Could not send acceptance — please retry.", ep)
+                }
+        } else {
+            val frame = (DECISION_PREFIX + DECISION_DECLINE).encodeToByteArray()
+            connectionsClient.sendPayload(ep, Payload.fromBytes(frame))
+            scope.launch {
+                // Brief flush window so peer receives explicit decline before socket closes.
+                delay(120L)
+                if (!exchangeCompleted) {
+                    failExchange("Connection declined.", ep)
+                }
+            }
         }
     }
 
@@ -184,7 +296,7 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
                     initiatedAtMs = System.currentTimeMillis()
                     _state.value = ExchangeState.Connecting(peerId)
                     _debugInfo.value = "connecting to #${peerId.toString().takeLast(4)}"
-                    startTransferTimeout(endpointId)
+                    startTransferTimeout(endpointId, TRANSFER_TIMEOUT_MS, "Connection timed out — please try again.")
                     connectionsClient.acceptConnection(endpointId, payloadCallback)
                         .addOnFailureListener { e ->
                             Log.e(TAG, "acceptConnection failed for $endpointId: ${statusCode(e)}", e)
@@ -210,7 +322,7 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
                         failExchange("Handshake session not ready — please retry.", endpointId)
                         return
                     }
-                    // Step 1 of 2-step exchange: send expiring HMAC token only; never transmit PII before peer verifies.
+                    // Step 1: send expiring HMAC token only; never transmit preview or full PII before peer verifies.
                     val token = tokenManager.issueToken(
                         key = key,
                         channel = HandshakeTokenManager.Channel.MUTUAL_SWIPE,
@@ -261,6 +373,9 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
             Log.d(TAG, "onDisconnected: $endpointId")
             timeoutJob?.cancel()
             requestingConnection = false
+            if (!exchangeCompleted && _state.value is ExchangeState.Confirming) {
+                failExchange("Peer disconnected before confirming.")
+            }
         }
     }
 
@@ -334,6 +449,12 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
     }
 
     override fun cancelActive() {
+        val ep = activeEndpointId
+        if (ep != null && !exchangeCompleted && _state.value is ExchangeState.Confirming) {
+            runCatching {
+                connectionsClient.sendPayload(ep, Payload.fromBytes((DECISION_PREFIX + DECISION_DECLINE).encodeToByteArray()))
+            }
+        }
         stopNearbyRadios()
         resetExchangeState()
         _state.value = ExchangeState.Idle
@@ -460,13 +581,13 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
         }
     }
 
-    private fun startTransferTimeout(endpointId: String) {
+    private fun startTransferTimeout(endpointId: String, timeoutMs: Long, message: String) {
         timeoutJob?.cancel()
         timeoutJob = scope.launch {
-            delay(TRANSFER_TIMEOUT_MS)
+            delay(timeoutMs)
             if (!exchangeCompleted) {
-                Log.e(TAG, "Exchange timed out on $endpointId")
-                failExchange("Connection timed out — please try again.", endpointId)
+                Log.e(TAG, "Exchange timed out on $endpointId ($message)")
+                failExchange(message, endpointId)
             }
         }
     }
@@ -508,6 +629,11 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
         activeEndpointId = null
         exchangeCompleted = false
         peerTokenVerified = false
+        verifiedIssuedAtMs = 0L
+        pendingPreview = null
+        localAccepted = false
+        peerAccepted = false
+        cardSendStarted = false
         sentCard = false
         receivedCard = false
         requestingConnection = false
@@ -538,6 +664,10 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
         const val TAG = "Hailo"
         const val SERVICE_ID = "com.hailo.app.exchange"
         const val TOKEN_PREFIX = "T:"
+        const val PREVIEW_PREFIX = "P:"
+        const val DECISION_PREFIX = "A:"
+        const val DECISION_ACCEPT = "1"
+        const val DECISION_DECLINE = "0"
         const val CARD_PREFIX = "C:"
         const val CHANNEL_MUTUAL_SWIPE = "MUTUAL_SWIPE"
         const val RADIO_SETTLE_MS = 400L
@@ -547,6 +677,7 @@ class AndroidCardExchanger(private val context: Context) : CardExchanger {
         const val MAX_CONNECT_RETRIES = 4
         const val DISCOVERY_REFRESH_MS = 10_000L
         const val WAIT_TIMEOUT_MS = HandshakeTokenManager.TOKEN_TTL_MS
+        const val CONFIRM_TIMEOUT_MS = 30_000L
         const val TRANSFER_TIMEOUT_MS = 15_000L
     }
 }

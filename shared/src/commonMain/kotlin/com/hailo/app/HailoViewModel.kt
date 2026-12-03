@@ -44,6 +44,9 @@ class HailoViewModel(
     val screen: StateFlow<Screen> = _screen
     fun go(s: Screen) {
         if (_screen.value == Screen.Handshake && s != Screen.Handshake) {
+            (exchangeState.value as? ExchangeState.Confirming)?.let { confirming ->
+                viewModelScope.launch { dao.resetPeerInterest(confirming.preview.userId) }
+            }
             _demoExchange.value = null
             exchanger.cancelActive()
             nfcExchanger.stop()
@@ -173,6 +176,7 @@ class HailoViewModel(
     val sessionState: StateFlow<String> = combine(_running, exchangeState, nfcState) { run, ex, nfc ->
         when {
             nfc is NfcState.Ready -> "NFC Ready"
+            ex is ExchangeState.Confirming -> "Confirming"
             ex is ExchangeState.Connecting -> "Connecting"
             ex is ExchangeState.Waiting -> "Waiting"
             ex is ExchangeState.Done -> "Connected"
@@ -193,11 +197,14 @@ class HailoViewModel(
         viewModelScope.launch {
             exchangeState.collect { state ->
                 if (_running.value) {
-                    val activeHandshake = state is ExchangeState.Waiting || state is ExchangeState.Connecting
+                    val activeHandshake = state is ExchangeState.Waiting ||
+                        state is ExchangeState.Connecting ||
+                        state is ExchangeState.Confirming
                     scanner.setScanPaused(activeHandshake)
                 }
                 if (state is ExchangeState.Waiting ||
                     state is ExchangeState.Connecting ||
+                    state is ExchangeState.Confirming ||
                     state is ExchangeState.Done ||
                     state is ExchangeState.Failed
                 ) {
@@ -377,6 +384,15 @@ class HailoViewModel(
         }
         exchanger.connectTo(id)
         _screen.value = Screen.Handshake
+    }
+
+    fun acceptMatch() {
+        exchanger.respondToMatch(accept = true)
+    }
+
+    fun declineMatch(peerId: Long) = viewModelScope.launch {
+        dao.resetPeerInterest(peerId)
+        exchanger.respondToMatch(accept = false)
     }
 
     fun clearPeers() = viewModelScope.launch { dao.clearPeers(eventHash.value) }

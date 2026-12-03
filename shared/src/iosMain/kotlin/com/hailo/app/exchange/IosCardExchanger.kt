@@ -18,6 +18,8 @@ class IosCardExchanger : CardExchanger {
 
     override fun connectTo(peerId: Long) {}
 
+    override fun respondToMatch(accept: Boolean) {}
+
     override fun cancelActive() {}
 
     override fun stop() {}
