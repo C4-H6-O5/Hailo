@@ -1118,6 +1118,7 @@ internal fun DemoToolsSheet(
     onPreviewLogin: () -> Unit,
     onSimulatePeer: () -> Unit,
     onSimulateExchange: () -> Unit,
+    onSimulateIncomingInterest: () -> Unit,
     onClearPeers: () -> Unit,
     onPreviewHandshake: (ExchangeState) -> Unit,
     onClearPreview: () -> Unit,
@@ -1243,6 +1244,22 @@ internal fun DemoToolsSheet(
                 }
             }
 
+            OutlinedButton(
+                onClick = onSimulateIncomingInterest,
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = HailoColors.SelectedContainer,
+                    contentColor = HailoColors.PrimaryAction,
+                ),
+                border = BorderStroke(1.dp, HailoColors.PrimaryAction.copy(alpha = 0.5f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 38.dp),
+            ) {
+                PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Simulate incoming interest", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.65f))
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1337,6 +1354,148 @@ private fun DiagnosticRow(label: String, value: String) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EventDetailsSheet(
+    eventName: String,
+    eventCode: String,
+    eventDate: String,
+    running: Boolean,
+    peerCount: Int,
+    onChangeEvent: () -> Unit,
+    onLeaveEvent: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HailoColors.Surface,
+        contentColor = HailoColors.PrimaryText,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = HailoSpacing.Xl)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScreenEyebrow(label = "ACTIVE EVENT")
+                Text(
+                    text = eventName,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = displayFont,
+                )
+                Text(
+                    text = eventCode.uppercase(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontFamily = displayFont,
+                    color = HailoColors.ActiveConnection,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(HailoRadii.Field),
+                color = HailoColors.Background,
+                border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DiagnosticRow("Date", eventDate)
+                    DiagnosticRow("Discovery", if (running) "Finding connections…" else "Discovery paused")
+                    DiagnosticRow("Nearby", "$peerCount nearby")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                OutlinedButton(
+                    onClick = onChangeEvent,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+                ) {
+                    Text("Change event", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                Button(
+                    onClick = onLeaveEvent,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HailoColors.SelectedContainer,
+                        contentColor = HailoColors.PrimaryAction,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.PrimaryAction.copy(alpha = 0.5f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+                ) {
+                    Text("Leave event", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun IncomingInterestDialog(
+    peerId: Long,
+    onInterestedToo: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val shortId = peerId.toString().takeLast(4)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = HailoColors.Surface,
+        titleContentColor = HailoColors.PrimaryText,
+        textContentColor = HailoColors.SupportingText,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HailoStatusPill(
+                    text = "Demo preview · local",
+                    containerColor = HailoColors.VerifiedContainer,
+                    contentColor = HailoColors.ActiveConnection,
+                    borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                )
+                Text(
+                    text = "#$shortId is interested in you",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onInterestedToo,
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HailoColors.PrimaryAction,
+                    contentColor = HailoColors.OnPrimaryAction,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 38.dp),
+            ) {
+                Text("Interested too", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Dismiss", color = HailoColors.SupportingText, style = MaterialTheme.typography.labelMedium)
+            }
+        },
+    )
 }
 
 // --- Card Styles & Shared Cards ---
@@ -1556,6 +1715,7 @@ internal fun EventInvitationCard(code: String) {
                 modifier = Modifier.height(15.dp),
             )
 
+            val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
             Column(
                 modifier = Modifier.padding(end = markWidth * 0.92f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1564,17 +1724,20 @@ internal fun EventInvitationCard(code: String) {
                     Text(
                         text = "CICS",
                         style = MaterialTheme.typography.headlineLarge,
+                        fontFamily = displayFont,
                         color = style.ink,
                     )
                     Text(
                         text = "Tech Summit",
                         style = MaterialTheme.typography.titleMedium,
+                        fontFamily = displayFont,
                         color = style.ink,
                     )
                 } else {
                     Text(
                         text = cleanCode.uppercase(),
                         style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = displayFont,
                         color = style.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1597,11 +1760,13 @@ internal fun EventInvitationCard(code: String) {
                     Text(
                         text = if (isDefaultEvent) "NOV 25, 2026" else cleanCode.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = if (isDefaultEvent) MaterialTheme.typography.labelSmall.fontFamily else displayFont,
                         color = style.subInk,
                     )
                     Text(
-                        text = "EVENT INVITATION",
+                        text = if (isDefaultEvent) "CICS-2026" else "EVENT INVITATION",
                         style = MaterialTheme.typography.labelSmall,
+                        fontFamily = if (isDefaultEvent) displayFont else MaterialTheme.typography.labelSmall.fontFamily,
                         color = style.subInk,
                     )
                 }

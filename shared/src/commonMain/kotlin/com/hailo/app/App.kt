@@ -48,6 +48,7 @@ import com.hailo.app.model.Skills
 import com.hailo.app.model.cardFromJson
 import com.hailo.app.proximity.ProximityScanner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -72,6 +73,7 @@ private fun eventDisplayName(code: String): String {
     return if (clean.equals(DEFAULT_EVENT_CODE, ignoreCase = true)) "CICS Tech Summit" else clean.uppercase()
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(
     db: HailoDatabase,
@@ -82,15 +84,20 @@ fun App(
     val vm = viewModel { HailoViewModel(db.dao(), scanner, exchanger) }
     val screen by vm.screen.collectAsState()
     val user by vm.user.collectAsState()
+    val peers by vm.peers.collectAsState()
+    val running by vm.running.collectAsState()
     val bleStatus by vm.bleStatus.collectAsState()
     val rejected by vm.rejected.collectAsState()
     val exchangeState by vm.exchangeState.collectAsState()
 
     var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var eventSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var incomingInterestPeerId by rememberSaveable { mutableStateOf<Long?>(null) }
     var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
     var previewLogin by rememberSaveable { mutableStateOf(false) }
     var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
     val myCardStyle = CardStyle.entries.firstOrNull { it.name == myCardStyleName } ?: CardStyle.Black
+    val scope = rememberCoroutineScope()
 
     // UI-only direct-to-Nearby + two-state Nearby (before joining / active event) without editing HailoViewModel.
     var currentEventCode by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
@@ -185,6 +192,21 @@ fun App(
                 }
             },
         ) { innerPadding ->
+            val showHandshakeSheet = activePreview != null || screen == Screen.Handshake
+            val renderNearby: @Composable () -> Unit = {
+                NearbyScreen(
+                    vm = vm,
+                    hasJoinedEvent = hasJoinedEvent,
+                    eventCode = currentEventCode,
+                    onOpenJoinEvent = {
+                        manualEventJoin = true
+                        vm.go(Screen.EventJoin)
+                    },
+                    onViewEvent = { eventSheetOpen = true },
+                    ensurePermissions = ensurePermissions,
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -192,14 +214,7 @@ fun App(
                     .padding(horizontal = HailoSpacing.Lg),
                 verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
             ) {
-                if (activePreview != null) {
-                    HandshakeScreen(
-                        vm = vm,
-                        myCardStyle = myCardStyle,
-                        previewState = activePreview,
-                        onDismissPreview = { previewExchange = null },
-                    )
-                } else if (previewLogin) {
+                if (previewLogin) {
                     OnboardingScreen(
                         vm = vm,
                         cardStyle = myCardStyle,
@@ -212,6 +227,9 @@ fun App(
                             vm.go(Screen.Nearby)
                         },
                     )
+                } else if (showHandshakeSheet) {
+                    // Render Nearby underneath while Handshake displays in a modal bottom sheet.
+                    renderNearby()
                 } else {
                     when (screen) {
                         Screen.Onboarding -> OnboardingScreen(
@@ -236,20 +254,81 @@ fun App(
                                 Box(Modifier.fillMaxSize())
                             }
                         }
-                        Screen.Nearby -> NearbyScreen(
-                            vm = vm,
-                            hasJoinedEvent = hasJoinedEvent,
-                            eventCode = currentEventCode,
-                            onOpenJoinEvent = {
-                                manualEventJoin = true
-                                vm.go(Screen.EventJoin)
-                            },
-                            ensurePermissions = ensurePermissions,
-                        )
-                        Screen.Handshake -> HandshakeScreen(vm = vm, myCardStyle = myCardStyle)
+                        Screen.Nearby -> renderNearby()
+                        Screen.Handshake -> renderNearby()
                         Screen.Saved -> SavedScreen(vm)
                     }
                 }
+            }
+
+            if (showHandshakeSheet && !previewLogin) {
+                val dismissHandshake: () -> Unit = {
+                    if (activePreview != null) {
+                        previewExchange = null
+                    } else {
+                        vm.go(Screen.Nearby)
+                    }
+                }
+                val handshakeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                ModalBottomSheet(
+                    onDismissRequest = dismissHandshake,
+                    sheetState = handshakeSheetState,
+                    containerColor = HailoColors.Surface,
+                    contentColor = HailoColors.PrimaryText,
+                ) {
+                    HandshakeScreen(
+                        vm = vm,
+                        myCardStyle = myCardStyle,
+                        previewState = activePreview,
+                        onDismissPreview = dismissHandshake,
+                        onViewConnections = {
+                            previewExchange = null
+                            vm.go(Screen.Saved)
+                        },
+                        inBottomSheet = true,
+                        onExpandSheet = { scope.launch { handshakeSheetState.expand() } },
+                    )
+                }
+            }
+
+            if (eventSheetOpen) {
+                EventDetailsSheet(
+                    eventName = eventDisplayName(currentEventCode),
+                    eventCode = currentEventCode,
+                    eventDate = if (currentEventCode.trim().equals(DEFAULT_EVENT_CODE, ignoreCase = true)) {
+                        "Nov 25, 2026"
+                    } else {
+                        "Active session"
+                    },
+                    running = running,
+                    peerCount = peers.size,
+                    onChangeEvent = {
+                        eventSheetOpen = false
+                        manualEventJoin = true
+                        vm.go(Screen.EventJoin)
+                    },
+                    onLeaveEvent = {
+                        // Temporary UI-only leave: stops BLE/exchanger, clears peers, returns to join screen.
+                        eventSheetOpen = false
+                        vm.stop()
+                        vm.clearPeers()
+                        hasJoinedEvent = false
+                        manualEventJoin = true
+                        vm.go(Screen.EventJoin)
+                    },
+                    onDismiss = { eventSheetOpen = false },
+                )
+            }
+
+            incomingInterestPeerId?.let { peerId ->
+                IncomingInterestDialog(
+                    peerId = peerId,
+                    onInterestedToo = {
+                        incomingInterestPeerId = null
+                        vm.markInterested(peerId)
+                    },
+                    onDismiss = { incomingInterestPeerId = null },
+                )
             }
 
             if (demoSheetOpen) {
@@ -278,6 +357,18 @@ fun App(
                         manualEventJoin = false
                         demoSheetOpen = false
                         vm.simulateExchange()
+                    },
+                    onSimulateIncomingInterest = {
+                        previewLogin = false
+                        previewExchange = null
+                        manualEventJoin = false
+                        demoSheetOpen = false
+                        if (!hasJoinedEvent) {
+                            joinEvent(currentEventCode)
+                        } else {
+                            vm.go(Screen.Nearby)
+                        }
+                        incomingInterestPeerId = peers.firstOrNull()?.userShortId ?: 1234L
                     },
                     onClearPeers = {
                         vm.clearPeers()
@@ -879,15 +970,16 @@ fun EventJoinScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = HailoColors.SupportingText,
             )
+            val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
             OutlinedTextField(
                 value = code,
                 onValueChange = { code = it },
                 singleLine = true,
                 textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.sp,
+                    fontFamily = displayFont,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 0.5.sp,
                 ),
                 shape = RoundedCornerShape(HailoRadii.Field),
                 colors = hailoTextFieldColors(),
@@ -925,6 +1017,7 @@ fun NearbyScreen(
     hasJoinedEvent: Boolean = true,
     eventCode: String = DEFAULT_EVENT_CODE,
     onOpenJoinEvent: () -> Unit = {},
+    onViewEvent: () -> Unit = onOpenJoinEvent,
     ensurePermissions: (() -> Unit) -> Unit,
 ) {
     val peers by vm.peers.collectAsState()
@@ -1015,6 +1108,7 @@ fun NearbyScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
                         Column(
                             modifier = Modifier.weight(1f).padding(end = HailoSpacing.Md),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1027,12 +1121,14 @@ fun NearbyScreen(
                             Text(
                                 text = eventDisplayName(eventCode),
                                 style = MaterialTheme.typography.titleMedium,
+                                fontFamily = displayFont,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = eventCode.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
+                                fontFamily = displayFont,
                                 color = HailoColors.ActiveConnection,
                             )
                         }
@@ -1041,7 +1137,7 @@ fun NearbyScreen(
                             containerColor = HailoColors.SelectedContainer,
                             contentColor = HailoColors.PrimaryAction,
                             borderColor = HailoColors.PrimaryAction.copy(alpha = 0.5f),
-                            onClick = onOpenJoinEvent,
+                            onClick = onViewEvent,
                         )
                     }
                 }
@@ -1099,23 +1195,15 @@ fun NearbyScreen(
                             disabledContentColor = HailoColors.DisabledContent,
                         ),
                         border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.4f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Tap NFC",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Coming soon",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                            )
-                        }
+                        Text(
+                            text = "Tap NFC",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -1369,6 +1457,9 @@ fun HandshakeScreen(
     myCardStyle: CardStyle = CardStyle.Black,
     previewState: ExchangeState? = null,
     onDismissPreview: (() -> Unit)? = null,
+    onViewConnections: (() -> Unit)? = null,
+    inBottomSheet: Boolean = false,
+    onExpandSheet: (() -> Unit)? = null,
 ) {
     val state by vm.exchangeState.collectAsState()
     val user by vm.user.collectAsState()
@@ -1379,50 +1470,70 @@ fun HandshakeScreen(
     var localConfirmed by remember(doneCardKey) { mutableStateOf(false) }
 
     // Temporary Step 4 adapter: replace these two lambdas with backend confirm/cancel actions once added.
-    val onAddConnection: () -> Unit = { localConfirmed = true }
+    val onAddConnection: () -> Unit = {
+        localConfirmed = true
+        onExpandSheet?.invoke()
+    }
     val onCancelPairing: () -> Unit = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }
 
     val announcementModifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     val isPendingConfirm = current is ExchangeState.Done && !localConfirmed
     val isFinalSuccess = current is ExchangeState.Done && localConfirmed
+    val cardTrackColor = if (inBottomSheet) HailoColors.Background else HailoColors.Surface
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .then(if (inBottomSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
             .verticalScroll(rememberScrollState())
-            .padding(bottom = HailoSpacing.Xl),
+            .then(
+                if (inBottomSheet) {
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = HailoSpacing.Lg)
+                        .padding(bottom = HailoSpacing.Lg)
+                } else {
+                    Modifier.padding(bottom = HailoSpacing.Xl)
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
     ) {
-        if (previewState != null) {
-            HailoStatusPill(
-                text = "UI preview · local only",
-                containerColor = HailoColors.VerifiedContainer,
-                contentColor = HailoColors.ActiveConnection,
-                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
-            )
-        }
-        if (isPendingConfirm) {
-            HailoStatusPill(
-                text = "Demo confirm · saved locally",
-                containerColor = HailoColors.VerifiedContainer,
-                contentColor = HailoColors.ActiveConnection,
-                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
-            )
-        } else if (isFinalSuccess) {
-            HailoStatusPill(
-                text = "Connection saved",
-                containerColor = HailoColors.VerifiedContainer,
-                contentColor = HailoColors.ActiveConnection,
-                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
-                leadingIcon = { CheckIcon(color = HailoColors.ActiveConnection, modifier = Modifier.size(14.dp)) },
-            )
-        } else if (current is ExchangeState.Failed) {
-            HailoStatusPill(
-                text = "Interrupted",
-                containerColor = HailoColors.SelectedContainer,
-                contentColor = HailoColors.OnSelectedContainer,
-                borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
-            )
+        if (previewState != null || isPendingConfirm || isFinalSuccess || current is ExchangeState.Failed) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (previewState != null) {
+                    HailoStatusPill(
+                        text = "UI preview",
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                    )
+                }
+                if (isPendingConfirm) {
+                    HailoStatusPill(
+                        text = "Demo confirm · saved locally",
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                    )
+                } else if (isFinalSuccess) {
+                    HailoStatusPill(
+                        text = "Connection saved",
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                        leadingIcon = { CheckIcon(color = HailoColors.ActiveConnection, modifier = Modifier.size(13.dp)) },
+                    )
+                } else if (current is ExchangeState.Failed) {
+                    HailoStatusPill(
+                        text = "Interrupted",
+                        containerColor = HailoColors.SelectedContainer,
+                        contentColor = HailoColors.OnSelectedContainer,
+                        borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                    )
+                }
+            }
         }
         val headline = when (current) {
             ExchangeState.Idle -> "Ready to meet?"
@@ -1439,13 +1550,15 @@ fun HandshakeScreen(
             is ExchangeState.Done -> if (localConfirmed) null else "New connection…"
         }
 
-        Text(
-            text = headline,
-            style = MaterialTheme.typography.headlineLarge,
-            modifier = announcementModifier,
-        )
-        if (subtitle != null) {
-            Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = announcementModifier,
+            )
+            if (subtitle != null) {
+                Text(text = subtitle, style = MaterialTheme.typography.bodyMedium)
+            }
         }
 
         if (!isFinalSuccess) {
@@ -1462,7 +1575,7 @@ fun HandshakeScreen(
             is ExchangeState.Connecting -> {
                 LinearProgressIndicator(
                     color = HailoColors.ActiveConnection,
-                    trackColor = HailoColors.Surface,
+                    trackColor = cardTrackColor,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
@@ -1472,7 +1585,7 @@ fun HandshakeScreen(
             is ExchangeState.Failed -> {
                 Surface(
                     shape = RoundedCornerShape(HailoRadii.Card),
-                    color = HailoColors.Surface,
+                    color = cardTrackColor,
                     border = BorderStroke(1.dp, HailoColors.Outline),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1480,7 +1593,7 @@ fun HandshakeScreen(
                         text = "${current.reason.trimEnd('.')}. Return to Nearby and try again.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = HailoColors.PrimaryText,
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(12.dp),
                     )
                 }
                 HailoStatusPill(text = "NFC tap fallback · planned")
@@ -1488,7 +1601,7 @@ fun HandshakeScreen(
             is ExchangeState.Done -> {
                 if (!localConfirmed) {
                     HailoPrimaryButton(onClick = onAddConnection) {
-                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(HailoSpacing.Sm))
                         Text("Add connection", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
@@ -1534,8 +1647,8 @@ fun HandshakeScreen(
                         )
                         ReceivedProfile(current.card)
                     }
-                    HailoPrimaryButton(onClick = { onDismissPreview?.invoke(); vm.go(Screen.Saved) }) {
-                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(18.dp))
+                    HailoPrimaryButton(onClick = { onViewConnections?.invoke() ?: vm.go(Screen.Saved) }) {
+                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(HailoSpacing.Sm))
                         Text("View connections", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     }
@@ -1551,7 +1664,7 @@ fun HandshakeScreen(
         }
         if (!isPendingConfirm) {
             HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
-                ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
+                ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(HailoSpacing.Sm))
                 Text("Back to Nearby", style = MaterialTheme.typography.labelLarge)
             }
