@@ -83,16 +83,14 @@ private fun displayNameFromEmail(email: String): String {
 private const val DEFAULT_EVENT_CODE = "CICS-2026"
 private const val EVENT_CODE_LENGTH = 6
 private const val MAX_EVENT_DESCRIPTION_CHARS = 120
-// Excludes confusing characters: 0/O, 1/I/L (31 chars -> 31^6 = 887,503,681 combinations).
-private const val EVENT_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-private val EXCLUDED_CODE_CHARS = setOf('0', 'O', '1', 'I', 'L')
+// Full 36-char uppercase alphanumeric set (36^6 = 2,176,782,336 combinations); rendered with eventCodeTextStyle.
+private const val EVENT_CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 // HailoViewModel.joinEvent hashes code directly (case- and space-sensitive); normalize at UI entry points.
 private fun normalizeEventCode(raw: String): String =
     raw.trim().uppercase().replace(" ", "")
 
 private fun validateJoinCode(code: String): String? = when {
-    code.any { it in EXCLUDED_CODE_CHARS } -> "Invalid code: 0, O, 1, I, and L are not used."
     code.any { it !in EVENT_CODE_ALPHABET } -> "Use $EVENT_CODE_LENGTH letters or numbers only."
     code.length < EVENT_CODE_LENGTH -> "Enter all $EVENT_CODE_LENGTH characters."
     code.length > EVENT_CODE_LENGTH -> "Event codes are $EVENT_CODE_LENGTH characters."
@@ -1090,16 +1088,14 @@ private fun SixCharCodeInput(
                 ) {
                     for (index in 0 until EVENT_CODE_LENGTH) {
                         val ch = value.getOrNull(index)
-                        val isBadChar = ch != null && ch in EXCLUDED_CODE_CHARS
                         val isActiveBox = focused && index == value.length.coerceAtMost(EVENT_CODE_LENGTH - 1)
                         val borderColor = when {
-                            isBadChar || (hasError && value.length == EVENT_CODE_LENGTH) -> errorColor
-                            hasError && isActiveBox -> errorColor
+                            hasError && (isActiveBox || value.length == EVENT_CODE_LENGTH) -> errorColor
                             isActiveBox -> HailoColors.PrimaryAction
                             ch != null -> HailoColors.PrimaryAction.copy(alpha = 0.55f)
                             else -> HailoColors.Outline
                         }
-                        val borderWidth = if (isActiveBox || isBadChar) 2.dp else 1.dp
+                        val borderWidth = if (isActiveBox) 2.dp else 1.dp
                         val boxShape = RoundedCornerShape(HailoRadii.Field)
                         Box(
                             modifier = Modifier
@@ -1112,11 +1108,10 @@ private fun SixCharCodeInput(
                         ) {
                             Text(
                                 text = ch?.toString() ?: "",
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
+                                style = eventCodeTextStyle(
                                     fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isBadChar) errorColor else HailoColors.PrimaryText,
+                                    color = HailoColors.PrimaryText,
+                                    letterSpacing = 0.sp,
                                 ),
                             )
                         }
@@ -1224,8 +1219,6 @@ private fun EventJoinScreen(
                             val next = alnum.take(EVENT_CODE_LENGTH)
                             joinCode = next
                             joinError = when {
-                                next.any { it in EXCLUDED_CODE_CHARS } ->
-                                    "Invalid code: 0, O, 1, I, and L are not used."
                                 hadSymbols -> "Use 6 letters or numbers only."
                                 tooLong -> "Event codes are $EVENT_CODE_LENGTH characters."
                                 else -> null
@@ -1370,12 +1363,10 @@ private fun EventJoinScreen(
                             )
                             Text(
                                 text = generatedCode,
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
+                                style = eventCodeTextStyle(
                                     fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp,
                                     color = HailoColors.PrimaryText,
+                                    letterSpacing = 2.sp,
                                 ),
                             )
                         }
@@ -1501,12 +1492,10 @@ private fun EventJoinScreen(
                             )
                             Text(
                                 text = generatedCode,
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
+                                style = eventCodeTextStyle(
                                     fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp,
                                     color = HailoColors.PrimaryText,
+                                    letterSpacing = 2.sp,
                                 ),
                                 maxLines = 1,
                             )

@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hailo.app.exchange.ExchangeState
@@ -338,6 +339,20 @@ private fun hailoTypography(palette: HailoPalette): Typography {
         )
     }
 }
+
+// Distinct monospace code typography (OpenType dotted/slashed zero + tabular figures) so 0/O and 1/I/L stay clear.
+internal fun eventCodeTextStyle(
+    fontSize: TextUnit,
+    color: Color,
+    letterSpacing: TextUnit = 2.sp,
+): TextStyle = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontSize = fontSize,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = letterSpacing,
+    fontFeatureSettings = "zero, tnum",
+    color = color,
+)
 
 @Composable
 internal fun HailoTheme(
@@ -1479,9 +1494,11 @@ internal fun EventDetailsSheet(
                                 )
                                 Text(
                                     text = organizerShareCode,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = HailoColors.ActiveConnection,
+                                    style = eventCodeTextStyle(
+                                        fontSize = 15.sp,
+                                        color = HailoColors.ActiveConnection,
+                                        letterSpacing = 1.5.sp,
+                                    ),
                                 )
                             }
                             HailoStatusPill(
