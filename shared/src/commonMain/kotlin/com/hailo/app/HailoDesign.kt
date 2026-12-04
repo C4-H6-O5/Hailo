@@ -1,5 +1,8 @@
 package com.hailo.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -18,11 +21,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -32,21 +40,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hailo.app.exchange.ExchangeState
@@ -67,9 +81,14 @@ import hailo.shared.generated.resources.logo_mark_white
 import hailo.shared.generated.resources.logo_wordmark_black
 import hailo.shared.generated.resources.logo_wordmark_white
 import hailo.shared.generated.resources.mochiy_pop_one_regular
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.painterResource
+import kotlin.math.PI
+import kotlin.math.sin
 
 // Flip to false before final demo to hide the visible button while keeping HaiLO long-press active.
 internal const val SHOW_DEMO_TOOLS_BUTTON = true
@@ -155,20 +174,21 @@ internal object HailoColors {
 
 internal object HailoSpacing {
     val Xs = 4.dp
-    val Sm = 8.dp
-    val Md = 12.dp
-    val Lg = 16.dp
-    val Xl = 20.dp
+    val Sm = 6.dp
+    val Md = 10.dp
+    val Lg = 14.dp
+    val Xl = 16.dp
 }
 
 internal object HailoRadii {
-    val Field = 12.dp
-    val Card = 16.dp
+    val Field = 10.dp
+    val Card = 12.dp
     val Pill = 999.dp
 }
 
-// Landscape business-card ratio (~328x193 dp on a 360 dp phone; ~28 dp shorter than 1.481).
-private const val CARD_LANDSCAPE_RATIO = 1.70f
+// Compact landscape ratio for list/sheet cards; ISO credit/business card ratio (1.586f) for profile & event cards.
+private const val CARD_LANDSCAPE_RATIO = 2.05f
+internal const val CARD_FULL_RATIO = 1.586f
 private const val MARK_ASPECT_RATIO = 364f / 512f
 
 private val ICON_STROKE = 1.6.dp
@@ -323,6 +343,20 @@ private fun hailoTypography(palette: HailoPalette): Typography {
         )
     }
 }
+
+// Distinct monospace code typography (OpenType dotted/slashed zero + tabular figures) so 0/O and 1/I/L stay clear.
+internal fun eventCodeTextStyle(
+    fontSize: TextUnit,
+    color: Color,
+    letterSpacing: TextUnit = 2.sp,
+): TextStyle = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontSize = fontSize,
+    fontWeight = FontWeight.Bold,
+    letterSpacing = letterSpacing,
+    fontFeatureSettings = "zero, tnum",
+    color = color,
+)
 
 @Composable
 internal fun HailoTheme(
@@ -558,6 +592,39 @@ internal fun EventTicketIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+internal fun PlusIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val sw = ICON_STROKE.toPx()
+        drawLine(color, Offset(size.width * 0.50f, size.height * 0.18f), Offset(size.width * 0.50f, size.height * 0.82f), sw, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.18f, size.height * 0.50f), Offset(size.width * 0.82f, size.height * 0.50f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+internal fun CopyIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(ICON_STROKE.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.32f, h * 0.32f),
+            size = Size(w * 0.56f, h * 0.56f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = stroke,
+        )
+        val backPath = Path().apply {
+            moveTo(w * 0.32f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.32f)
+        }
+        drawPath(backPath, color, style = stroke)
+    }
+}
+
+@Composable
 internal fun SunIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val stroke = ICON_STROKE.toPx()
@@ -686,7 +753,7 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
         shape = shape,
         color = HailoColors.Surface,
         border = BorderStroke(1.dp, HailoColors.Outline),
-        modifier = modifier.fillMaxWidth().height(176.dp),
+        modifier = modifier.fillMaxWidth().height(144.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -711,13 +778,13 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
                 )
                 for (p in peers) {
                     drawLine(ringColor.copy(alpha = 0.55f), center, p, 1.dp.toPx())
-                    drawCircle(peerColor.copy(alpha = 0.22f), 8.dp.toPx(), p)
-                    drawCircle(peerColor, 3.5.dp.toPx(), p)
+                    drawCircle(peerColor.copy(alpha = 0.22f), 7.dp.toPx(), p)
+                    drawCircle(peerColor, 3.dp.toPx(), p)
                 }
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(HailoColors.SelectedContainer)
                     .border(1.5.dp, HailoColors.PrimaryAction, CircleShape),
@@ -725,13 +792,14 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
             ) {
                 HailoMarkLogo(
                     style = CardStyle.Black,
-                    modifier = Modifier.height(24.dp),
+                    modifier = Modifier.height(21.dp),
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PeerListCard(
     displayName: String,
@@ -743,6 +811,7 @@ internal fun PeerListCard(
 ) {
     val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(HailoRadii.Card)
+    val strongSignal = signalLabel == "Very close" || signalLabel == "Near"
 
     Surface(
         shape = shape,
@@ -750,7 +819,7 @@ internal fun PeerListCard(
         border = BorderStroke(
             width = 1.dp,
             color = when {
-                interested -> HailoColors.PrimaryAction.copy(alpha = 0.45f)
+                interested -> HailoColors.PrimaryAction.copy(alpha = 0.50f)
                 matchedSkills.isNotEmpty() -> HailoColors.ActiveConnection.copy(alpha = 0.45f)
                 else -> HailoColors.Outline
             },
@@ -771,8 +840,8 @@ internal fun PeerListCard(
             },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            modifier = Modifier.fillMaxWidth().padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -780,8 +849,9 @@ internal fun PeerListCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "$displayName · $signalLabel",
+                    text = displayName,
                     style = MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
@@ -802,33 +872,50 @@ internal fun PeerListCard(
                             contentColor = HailoColors.OnSelectedContainer,
                             borderColor = HailoColors.PrimaryAction.copy(alpha = 0.4f),
                         )
+                    } else {
+                        HailoStatusPill(
+                            text = signalLabel,
+                            containerColor = if (strongSignal) HailoColors.VerifiedContainer else HailoColors.Background,
+                            contentColor = if (strongSignal) HailoColors.ActiveConnection else HailoColors.SupportingText,
+                            borderColor = if (strongSignal) HailoColors.ActiveConnection.copy(alpha = 0.40f) else HailoColors.Outline,
+                        )
                     }
                 }
             }
 
-            Text(
-                text = skills.joinToString(" · ").ifEmpty { "No skills listed" },
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (skills.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    skills.forEach { skill ->
+                        HailoStatusPill(
+                            text = skill,
+                            containerColor = HailoColors.SelectedContainer.copy(alpha = 0.72f),
+                            contentColor = HailoColors.OnSelectedContainer,
+                            borderColor = HailoColors.PrimaryAction.copy(alpha = 0.30f),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "No skills listed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = HailoColors.SupportingText,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (interested) "Waiting for mutual interest" else "Swipe right or tap Interested",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f).padding(end = HailoSpacing.Sm),
-                )
                 OutlinedButton(
                     onClick = onInterested,
                     enabled = !interested,
                     shape = RoundedCornerShape(HailoRadii.Pill),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (interested) HailoColors.DisabledContainer else HailoColors.SelectedContainer,
+                        containerColor = HailoColors.SelectedContainer,
                         contentColor = HailoColors.PrimaryAction,
                         disabledContainerColor = HailoColors.DisabledContainer,
                         disabledContentColor = HailoColors.DisabledContent,
@@ -837,14 +924,18 @@ internal fun PeerListCard(
                         1.dp,
                         if (interested) HailoColors.Outline.copy(alpha = 0.4f) else HailoColors.PrimaryAction.copy(alpha = 0.55f),
                     ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                 ) {
-                    PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
+                    if (interested) {
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
+                    } else {
+                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (interested) "Interest sent" else "Interested",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = if (interested) "Sent" else "Interested",
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
                 }
@@ -876,14 +967,15 @@ internal fun HailoStatusPill(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             leadingIcon?.invoke()
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.sp,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -900,13 +992,13 @@ internal fun HailoTopBar(
     showDemoButton: Boolean = SHOW_DEMO_TOOLS_BUTTON,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = 40.dp)
                 .clip(RoundedCornerShape(HailoRadii.Field))
                 .combinedClickable(
                     onClick = {},
@@ -919,24 +1011,28 @@ internal fun HailoTopBar(
         ) {
             HailoWordmarkLogo(
                 darkInk = !HailoColors.IsDark,
-                modifier = Modifier.height(22.dp),
+                modifier = Modifier.height(20.dp),
             )
         }
 
         if (showDemoButton) {
-            HailoStatusPill(
-                text = "Demo tools",
-                containerColor = HailoColors.Surface,
-                contentColor = HailoColors.SupportingText,
-                borderColor = HailoColors.Outline,
-                leadingIcon = {
+            Surface(
+                shape = CircleShape,
+                color = HailoColors.Surface,
+                border = BorderStroke(1.dp, HailoColors.Outline),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenDemoTools)
+                    .semantics { contentDescription = "Open demo tools" },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     DemoToolsIcon(
                         color = HailoColors.SupportingText,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                },
-                onClick = onOpenDemoTools,
-            )
+                }
+            }
         } else {
             HailoStatusPill(text = statusLabel)
         }
@@ -1007,18 +1103,18 @@ private fun RowScope.BottomNavItem(
     Column(
         modifier = Modifier
             .weight(1f)
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 42.dp)
             .clip(RoundedCornerShape(HailoRadii.Field))
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(HailoRadii.Pill))
                 .background(if (selected) HailoColors.SelectedContainer else Color.Transparent)
-                .padding(horizontal = 18.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center,
         ) {
             icon(contentColor)
@@ -1064,8 +1160,8 @@ internal fun HailoPrimaryButton(
             disabledContainerColor = HailoColors.DisabledContainer,
             disabledContentColor = HailoColors.DisabledContent,
         ),
-        contentPadding = PaddingValues(horizontal = HailoSpacing.Xl, vertical = 14.dp),
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp),
         content = content,
     )
 }
@@ -1088,8 +1184,8 @@ internal fun HailoSecondaryButton(
             disabledContentColor = HailoColors.DisabledContent,
         ),
         border = BorderStroke(1.dp, if (enabled) HailoColors.Outline else HailoColors.Outline.copy(alpha = 0.4f)),
-        contentPadding = PaddingValues(horizontal = HailoSpacing.Xl, vertical = 12.dp),
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp),
         content = content,
     )
 }
@@ -1109,13 +1205,16 @@ internal fun DemoToolsSheet(
     onPreviewLogin: () -> Unit,
     onSimulatePeer: () -> Unit,
     onSimulateExchange: () -> Unit,
+    onSimulateIncomingInterest: () -> Unit,
     onClearPeers: () -> Unit,
     onPreviewHandshake: (ExchangeState) -> Unit,
     onClearPreview: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = HailoColors.Surface,
         contentColor = HailoColors.PrimaryText,
     ) {
@@ -1123,9 +1222,10 @@ internal fun DemoToolsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = HailoSpacing.Xl)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "Demo tools",
@@ -1141,8 +1241,8 @@ internal fun DemoToolsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = "BLE status",
@@ -1168,30 +1268,102 @@ internal fun DemoToolsSheet(
                 }
             }
 
-            HailoPrimaryButton(onClick = onSimulatePeer) {
-                Text("+ Simulate nearby peer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                Button(
+                    onClick = onSimulatePeer,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HailoColors.PrimaryAction,
+                        contentColor = HailoColors.OnPrimaryAction,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
+                ) {
+                    Text(
+                        text = "Simulate peer",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onSimulateExchange,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
+                ) {
+                    Text(
+                        text = "Simulate exchange",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            HailoSecondaryButton(onClick = onSimulateExchange) {
-                PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Simulate exchange (Done)", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                OutlinedButton(
+                    onClick = onClearPeers,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
+                ) {
+                    Text("Clear peers", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onPreviewLogin,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
+                ) {
+                    Text("Preview login", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
             }
 
-            HailoSecondaryButton(onClick = onClearPeers) {
-                Text("Clear nearby list", style = MaterialTheme.typography.labelLarge)
+            OutlinedButton(
+                onClick = onSimulateIncomingInterest,
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = HailoColors.SelectedContainer,
+                    contentColor = HailoColors.PrimaryAction,
+                ),
+                border = BorderStroke(1.dp, HailoColors.PrimaryAction.copy(alpha = 0.5f)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 38.dp),
+            ) {
+                PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Simulate incoming interest", style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
 
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.65f))
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Handshake UI preview",
+                    text = "Handshake preview · local",
                     style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = "Local UI preview only. Does not change ViewModel state.",
-                    style = MaterialTheme.typography.bodySmall,
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
@@ -1216,6 +1388,27 @@ internal fun DemoToolsSheet(
                         label = { Text("Connecting", style = MaterialTheme.typography.labelMedium) },
                     )
                     FilterChip(
+                        selected = activePreview is ExchangeState.Done,
+                        onClick = {
+                            onPreviewHandshake(
+                                ExchangeState.Done(
+                                    CardPayload(
+                                        userId = 1234L,
+                                        fullName = "Leo Santos",
+                                        courseOrRole = "Android developer",
+                                        skills = listOf("Kotlin", "Web"),
+                                        bio = "Building offline event tools.",
+                                        socialLink = "https://github.com/leosantos",
+                                        timestamp = 0L,
+                                        sessionToken = "PREVIEW",
+                                    ),
+                                ),
+                            )
+                        },
+                        shape = RoundedCornerShape(HailoRadii.Pill),
+                        label = { Text("Confirm", style = MaterialTheme.typography.labelMedium) },
+                    )
+                    FilterChip(
                         selected = activePreview is ExchangeState.Failed,
                         onClick = { onPreviewHandshake(ExchangeState.Failed("Connection timed out")) },
                         shape = RoundedCornerShape(HailoRadii.Pill),
@@ -1224,15 +1417,9 @@ internal fun DemoToolsSheet(
                 }
                 if (activePreview != null) {
                     TextButton(onClick = onClearPreview) {
-                        Text("Exit UI preview", color = HailoColors.PrimaryAction)
+                        Text("Exit preview", color = HailoColors.PrimaryAction)
                     }
                 }
-            }
-
-            HailoSecondaryButton(onClick = onPreviewLogin) {
-                PersonIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(HailoSpacing.Sm))
-                Text("Preview login screens", style = MaterialTheme.typography.labelLarge)
             }
 
             TextButton(
@@ -1265,6 +1452,200 @@ private fun DiagnosticRow(label: String, value: String) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EventDetailsSheet(
+    eventName: String,
+    eventDate: String,
+    eventDescription: String? = null,
+    running: Boolean,
+    peerCount: Int,
+    organizerShareCode: String? = null,
+    onChangeEvent: () -> Unit,
+    onLeaveEvent: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(organizerShareCode) { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = HailoColors.Surface,
+        contentColor = HailoColors.PrimaryText,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = HailoSpacing.Xl)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScreenEyebrow(label = "ACTIVE EVENT")
+                Text(
+                    text = eventName,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = displayFont,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(HailoRadii.Field),
+                color = HailoColors.Background,
+                border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DiagnosticRow("Date", eventDate)
+                    DiagnosticRow("Discovery", if (running) "Finding connections…" else "Discovery paused")
+                    DiagnosticRow("Nearby", "$peerCount nearby")
+                    if (!eventDescription.isNullOrBlank()) {
+                        HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.4f))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Description",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                text = eventDescription,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = HailoColors.PrimaryText,
+                            )
+                        }
+                    }
+                    if (!organizerShareCode.isNullOrBlank()) {
+                        HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.4f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Share code",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
+                                    text = organizerShareCode,
+                                    style = eventCodeTextStyle(
+                                        fontSize = 15.sp,
+                                        color = HailoColors.ActiveConnection,
+                                        letterSpacing = 1.5.sp,
+                                    ),
+                                )
+                            }
+                            HailoStatusPill(
+                                text = if (copied) "Copied" else "Copy",
+                                containerColor = HailoColors.VerifiedContainer,
+                                contentColor = HailoColors.ActiveConnection,
+                                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                                leadingIcon = {
+                                    if (copied) {
+                                        CheckIcon(HailoColors.ActiveConnection, Modifier.size(12.dp))
+                                    } else {
+                                        CopyIcon(HailoColors.ActiveConnection, Modifier.size(12.dp))
+                                    }
+                                },
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(organizerShareCode))
+                                    copied = true
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+            ) {
+                OutlinedButton(
+                    onClick = onChangeEvent,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = HailoColors.Background,
+                        contentColor = HailoColors.PrimaryText,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.Outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+                ) {
+                    Text("Change event", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                Button(
+                    onClick = onLeaveEvent,
+                    shape = RoundedCornerShape(HailoRadii.Pill),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HailoColors.SelectedContainer,
+                        contentColor = HailoColors.PrimaryAction,
+                    ),
+                    border = BorderStroke(1.dp, HailoColors.PrimaryAction.copy(alpha = 0.5f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
+                ) {
+                    Text("Leave event", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun IncomingInterestDialog(
+    peerId: Long,
+    onInterestedToo: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val shortId = peerId.toString().takeLast(4)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = HailoColors.Surface,
+        titleContentColor = HailoColors.PrimaryText,
+        textContentColor = HailoColors.SupportingText,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HailoStatusPill(
+                    text = "Demo preview · local",
+                    containerColor = HailoColors.VerifiedContainer,
+                    contentColor = HailoColors.ActiveConnection,
+                    borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                )
+                Text(
+                    text = "#$shortId is interested in you",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onInterestedToo,
+                shape = RoundedCornerShape(HailoRadii.Pill),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HailoColors.PrimaryAction,
+                    contentColor = HailoColors.OnPrimaryAction,
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 38.dp),
+            ) {
+                Text("Interested too", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Dismiss", color = HailoColors.SupportingText, style = MaterialTheme.typography.labelMedium)
+            }
+        },
+    )
 }
 
 // --- Card Styles & Shared Cards ---
@@ -1368,13 +1749,14 @@ internal fun Badge(
     style: CardStyle = CardStyle.Black,
     showBrandHeader: Boolean = true,
     showInitials: Boolean = false,
+    aspectRatio: Float = CARD_LANDSCAPE_RATIO,
 ) {
     val shape = RoundedCornerShape(HailoRadii.Card)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(CARD_LANDSCAPE_RATIO)
+            .aspectRatio(aspectRatio)
             .clip(shape)
             .background(cardGradient(style))
             .border(1.dp, style.border, shape),
@@ -1394,17 +1776,17 @@ internal fun Badge(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = visibleMarkEndPadding),
+                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = visibleMarkEndPadding),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (showInitials) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(if (style == CardStyle.Black) HailoDarkPalette.background else Color.White)
                             .border(1.dp, style.border, CircleShape),
@@ -1412,7 +1794,7 @@ internal fun Badge(
                     ) {
                         Text(
                             text = initialsOf(name),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (style == CardStyle.Black) HailoDarkPalette.primaryText else HailoDarkPalette.background,
                         )
@@ -1423,15 +1805,15 @@ internal fun Badge(
                         painter = painterResource(style.wordmarkResource()),
                         contentDescription = "HaiLO",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(if (showInitials) 15.dp else 18.dp),
+                        modifier = Modifier.height(if (showInitials) 13.dp else 16.dp),
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = style.ink,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1439,16 +1821,22 @@ internal fun Badge(
                 if (role.isNotBlank()) {
                     Text(
                         text = role,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = 15.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = style.subInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (skills.isNotEmpty()) {
+                    val shown = skills.take(3)
+                    val extra = skills.size - shown.size
+                    val skillsText = if (extra > 0) {
+                        "${shown.joinToString(" · ")} · +$extra"
+                    } else {
+                        shown.joinToString(" · ")
+                    }
                     Text(
-                        text = skills.joinToString(" · "),
+                        text = skillsText,
                         style = MaterialTheme.typography.labelMedium,
                         color = style.subInk.copy(alpha = 0.88f),
                         maxLines = 1,
@@ -1461,90 +1849,159 @@ internal fun Badge(
 }
 
 @Composable
-internal fun EventInvitationCard(code: String) {
+internal fun EventInvitationCard(
+    code: String,
+    style: CardStyle = CardStyle.Black,
+    eventName: String? = null,
+    eventDate: String? = null,
+) {
     val cleanCode = code.trim().ifBlank { "CICS-2026" }
-    val isDefaultEvent = cleanCode.equals("CICS-2026", ignoreCase = true)
-    val style = CardStyle.Black
+    val isDefaultEvent = eventName.isNullOrBlank() && cleanCode.equals("CICS-2026", ignoreCase = true)
+    val customTitle = eventName?.trim().orEmpty()
+    val customDate = eventDate?.trim().orEmpty()
     val shape = RoundedCornerShape(HailoRadii.Card)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(CARD_LANDSCAPE_RATIO)
+            .aspectRatio(CARD_FULL_RATIO)
             .clip(shape)
             .background(cardGradient(style))
             .border(1.dp, style.border, shape),
     ) {
         val markHeight = maxHeight * 0.72f
         val markWidth = markHeight * MARK_ASPECT_RATIO
+        val visibleMarkEndPadding = markWidth * 0.56f + 16.dp
 
+        // Left half of the Hailo mark reaching toward the right edge (matches Badge).
         HailoMarkLogo(
-            style = CardStyle.Black,
+            style = style,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .height(markHeight)
-                .offset(x = markWidth * 0.14f),
+                .offset(x = markWidth * 0.49f),
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = visibleMarkEndPadding),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            HailoWordmarkLogo(
-                darkInk = false,
-                modifier = Modifier.height(18.dp),
+            Image(
+                painter = painterResource(style.wordmarkResource()),
+                contentDescription = "HaiLO",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(16.dp),
             )
 
-            Column(
-                modifier = Modifier.padding(end = markWidth * 0.92f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                if (isDefaultEvent) {
+            val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (customTitle.isNotEmpty()) {
+                    Text(
+                        text = customTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontFamily = displayFont,
+                        color = style.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (isDefaultEvent) {
                     Text(
                         text = "CICS",
                         style = MaterialTheme.typography.headlineLarge,
+                        fontFamily = displayFont,
                         color = style.ink,
                     )
                     Text(
                         text = "Tech Summit",
                         style = MaterialTheme.typography.titleMedium,
+                        fontFamily = displayFont,
                         color = style.ink,
                     )
                 } else {
                     Text(
-                        text = cleanCode.uppercase(),
+                        text = "Offline event",
                         style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = displayFont,
                         color = style.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "Offline event room",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = style.subInk,
-                    )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.20f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (isDefaultEvent) "NOV 25, 2026" else cleanCode.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = style.subInk,
-                    )
-                    Text(
-                        text = "EVENT INVITATION",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = style.subInk,
-                    )
+            Text(
+                text = when {
+                    customDate.isNotEmpty() -> customDate.uppercase()
+                    isDefaultEvent -> "NOV 25, 2026"
+                    else -> "EVENT INVITATION"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = style.subInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MockEventQr(
+    code: String,
+    modifier: Modifier = Modifier,
+) {
+    // Deterministic lightweight mock QR pattern seeded from the generated code (no external dependency).
+    val seed = remember(code) { code.uppercase().hashCode() }
+    Surface(
+        shape = RoundedCornerShape(HailoRadii.Card),
+        color = Color.White,
+        border = BorderStroke(1.dp, HailoColors.Outline),
+        modifier = modifier.size(136.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+        ) {
+            val grid = 17
+            val cell = size.minDimension / grid
+            val ink = HailoDarkPalette.background
+
+            fun drawFinder(col: Int, row: Int) {
+                for (r in 0 until 5) {
+                    for (c in 0 until 5) {
+                        val border = r == 0 || r == 4 || c == 0 || c == 4
+                        val core = r == 2 && c == 2
+                        if (border || core) {
+                            drawRect(
+                                color = ink,
+                                topLeft = Offset((col + c) * cell, (row + r) * cell),
+                                size = Size(cell + 0.4f, cell + 0.4f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            drawFinder(0, 0)
+            drawFinder(grid - 5, 0)
+            drawFinder(0, grid - 5)
+
+            for (r in 0 until grid) {
+                for (c in 0 until grid) {
+                    val inTopLeft = r < 6 && c < 6
+                    val inTopRight = r < 6 && c >= grid - 6
+                    val inBottomLeft = r >= grid - 6 && c < 6
+                    if (inTopLeft || inTopRight || inBottomLeft) continue
+                    val mix = (seed xor (r * 73856093) xor (c * 19349663))
+                    if ((mix and 3) == 0 || ((r + c) % 5 == 0 && (mix and 1) == 1)) {
+                        drawRect(
+                            color = ink,
+                            topLeft = Offset(c * cell, r * cell),
+                            size = Size(cell + 0.4f, cell + 0.4f),
+                        )
+                    }
                 }
             }
         }
@@ -1647,15 +2104,15 @@ internal fun ReceivedProfile(
                 role = card.courseOrRole,
                 skills = if (expanded) emptyList() else card.skills,
                 style = cardStyleFromAccent(card.accentColor),
-                showBrandHeader = false,
-                showInitials = true,
+                showBrandHeader = true,
+                showInitials = false,
             )
             if (expanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(HailoSpacing.Lg),
-                    verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val meta = listOfNotNull(
                         eventLabel?.takeIf { it.isNotBlank() },
@@ -1749,7 +2206,436 @@ private fun ProfileLink(label: String, address: String, uri: UriHandler) {
             Text("Open profile link", style = MaterialTheme.typography.labelLarge)
         }
         if (failed.value) {
-            Text("Couldn’t open the profile link.", style = MaterialTheme.typography.bodySmall)
+            Text("Link failed to open. Check the URL.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+// --- Handshake Card Pair Animation (HandshakeScreen only; Badge & other screens untouched) ---
+
+@Composable
+internal fun isReducedMotion(): Boolean {
+    val scope = rememberCoroutineScope()
+    return (scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
+}
+
+private fun handshakeStaticGap(state: ExchangeState): Float = when (state) {
+    ExchangeState.Idle -> 28f
+    is ExchangeState.Waiting -> 26f
+    is ExchangeState.Connecting -> 10f
+    is ExchangeState.Confirming -> 6f
+    is ExchangeState.Done -> 4f
+    is ExchangeState.Failed -> 36f
+}
+
+private fun DrawScope.drawFourPointSparkle(
+    path: Path,
+    center: Offset,
+    radius: Float,
+    color: Color,
+) {
+    if (radius <= 0.5f) return
+    path.reset()
+    path.moveTo(center.x, center.y - radius)
+    path.quadraticTo(center.x, center.y, center.x + radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y + radius)
+    path.quadraticTo(center.x, center.y, center.x - radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y - radius)
+    path.close()
+    drawPath(path, color)
+}
+
+@Composable
+internal fun HandshakeCardPair(
+    state: ExchangeState,
+    myRole: String,
+    myStyle: CardStyle = CardStyle.Black,
+    modifier: Modifier = Modifier,
+) {
+    val reducedMotion = isReducedMotion()
+
+    // Initial gap lets direct Demo previews (Connecting, Done, Failed) show natural entry motion.
+    val initialGap = remember {
+        when {
+            reducedMotion -> handshakeStaticGap(state)
+            state is ExchangeState.Connecting -> 22f
+            state is ExchangeState.Done -> 24f
+            state is ExchangeState.Failed -> 22f
+            else -> handshakeStaticGap(state)
+        }
+    }
+    val gapAnim = remember { Animatable(initialGap) }
+    val pulseAnim = remember { Animatable(if (state is ExchangeState.Connecting && reducedMotion) 0.20f else 0f) }
+    val settleScale = remember { Animatable(1f) }
+    val finishProgress = remember { Animatable(if (state is ExchangeState.Done && reducedMotion) 1f else 0f) }
+    val revealAlpha = remember { Animatable(if (state is ExchangeState.Done && reducedMotion) 1f else 0f) }
+    val sparklePath = remember { Path() }
+
+    val stateKey = when (state) {
+        ExchangeState.Idle -> "idle"
+        is ExchangeState.Waiting -> "waiting:${state.peerId}"
+        is ExchangeState.Connecting -> "connecting:${state.peerId}"
+        is ExchangeState.Confirming -> "confirming:${state.preview.userId}:${state.localAccepted}"
+        is ExchangeState.Done -> "done:${state.card.fullName}:${state.card.courseOrRole}"
+        is ExchangeState.Failed -> "failed:${state.reason}"
+    }
+
+    // Drive motion only while active; Idle, Failed, reduced-motion, and settled Done exit with zero redraws.
+    LaunchedEffect(stateKey, reducedMotion) {
+        val reduced = reducedMotion || (coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) == 0f
+        if (reduced) {
+            gapAnim.snapTo(handshakeStaticGap(state))
+            pulseAnim.snapTo(if (state is ExchangeState.Connecting) 0.20f else 0f)
+            settleScale.snapTo(1f)
+            finishProgress.snapTo(if (state is ExchangeState.Done) 1f else 0f)
+            revealAlpha.snapTo(if (state is ExchangeState.Done || state is ExchangeState.Confirming) 1f else 0f)
+            return@LaunchedEffect
+        }
+
+        when (state) {
+            ExchangeState.Idle -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                if (gapAnim.value != 28f) {
+                    gapAnim.animateTo(28f, tween(durationMillis = 450, easing = FastOutSlowInEasing))
+                }
+            }
+            is ExchangeState.Waiting -> {
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                coroutineScope {
+                    launch {
+                        while (true) {
+                            gapAnim.animateTo(23f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                            gapAnim.animateTo(29f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    launch {
+                        pulseAnim.snapTo(0.14f)
+                        while (true) {
+                            pulseAnim.animateTo(0.42f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                            pulseAnim.animateTo(0.14f, tween(durationMillis = 1800, easing = FastOutSlowInEasing))
+                        }
+                    }
+                }
+            }
+            is ExchangeState.Connecting -> {
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                coroutineScope {
+                    // Indeterminate smooth closing-in motion without touching until Done.
+                    launch {
+                        while (true) {
+                            gapAnim.animateTo(7f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                            gapAnim.animateTo(18f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                        }
+                    }
+                    launch {
+                        while (true) {
+                            pulseAnim.animateTo(0.38f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                            pulseAnim.animateTo(0.08f, tween(durationMillis = 1500, easing = FastOutSlowInEasing))
+                        }
+                    }
+                }
+            }
+            is ExchangeState.Confirming -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(1f)
+                gapAnim.animateTo(6f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+            }
+            is ExchangeState.Done -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                val glideMs = (((gapAnim.value - 4f).coerceAtLeast(0f) / 20f) * 650f).toInt().coerceIn(360, 700)
+                gapAnim.animateTo(4f, tween(durationMillis = glideMs, easing = FastOutSlowInEasing))
+                coroutineScope {
+                    launch {
+                        settleScale.animateTo(1.032f, tween(durationMillis = 140, easing = FastOutSlowInEasing))
+                        settleScale.animateTo(1.0f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+                    }
+                    launch {
+                        finishProgress.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+                    }
+                    launch {
+                        delay(140)
+                        revealAlpha.animateTo(1f, tween(durationMillis = 340, easing = FastOutSlowInEasing))
+                    }
+                }
+            }
+            is ExchangeState.Failed -> {
+                pulseAnim.snapTo(0f)
+                settleScale.snapTo(1f)
+                finishProgress.snapTo(0f)
+                revealAlpha.snapTo(0f)
+                gapAnim.animateTo(36f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
+    val peerTitle = when (state) {
+        ExchangeState.Idle -> "Nearby peer"
+        is ExchangeState.Waiting -> "#${state.peerId.toString().takeLast(4)}"
+        is ExchangeState.Connecting -> "#${state.peerId.toString().takeLast(4)}"
+        is ExchangeState.Confirming -> state.preview.fullName
+        is ExchangeState.Done -> state.card.fullName
+        is ExchangeState.Failed -> "Nearby peer"
+    }
+    val peerSubtitle = when (state) {
+        ExchangeState.Idle -> "Ready"
+        is ExchangeState.Waiting -> "Nearby peer"
+        is ExchangeState.Connecting -> "Nearby peer"
+        is ExchangeState.Confirming -> state.preview.courseOrRole.ifBlank { "Nearby peer" }
+        is ExchangeState.Done -> state.card.courseOrRole.ifBlank { "Connected" }
+        is ExchangeState.Failed -> "Not saved"
+    }
+    val peerStyle = when (state) {
+        is ExchangeState.Confirming -> cardStyleFromAccent(state.preview.accentColor)
+        is ExchangeState.Done -> cardStyleFromAccent(state.card.accentColor)
+        else -> CardStyle.Black
+    }
+
+    val pulseColor = HailoColors.PrimaryAction
+    val connectGlowColor = HailoColors.ActiveConnection
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = HailoSpacing.Xs),
+    ) {
+        val cardWidth = ((maxWidth - 40.dp) / 2f).coerceIn(96.dp, 120.dp)
+        val cardHeight = cardWidth * 1.32f
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight + 16.dp)
+                .graphicsLayer {
+                    val s = settleScale.value
+                    scaleX = s
+                    scaleY = s
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (state is ExchangeState.Waiting && !reducedMotion) {
+                Canvas(Modifier.matchParentSize()) {
+                    val alpha = pulseAnim.value
+                    if (alpha > 0f) {
+                        val stroke = Stroke(1.2.dp.toPx())
+                        val ringRadius = size.minDimension * 0.44f
+                        drawCircle(
+                            color = pulseColor.copy(alpha = alpha * 0.65f),
+                            radius = ringRadius,
+                            center = center,
+                            style = stroke,
+                        )
+                        drawCircle(
+                            color = pulseColor.copy(alpha = alpha * 0.35f),
+                            radius = ringRadius * 1.18f,
+                            center = center,
+                            style = stroke,
+                        )
+                    }
+                }
+            } else if (state is ExchangeState.Connecting) {
+                Canvas(Modifier.matchParentSize()) {
+                    val alpha = pulseAnim.value
+                    if (alpha > 0f) {
+                        val cardH = cardHeight.toPx()
+                        val glowCenter = Offset(center.x, center.y + cardH * 0.025f)
+                        val glowRadius = cardWidth.toPx() * 0.44f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(connectGlowColor.copy(alpha = alpha), Color.Transparent),
+                                center = glowCenter,
+                                radius = glowRadius,
+                            ),
+                            radius = glowRadius,
+                            center = glowCenter,
+                        )
+                    }
+                }
+            }
+
+            HandshakeHalfCard(
+                width = cardWidth,
+                height = cardHeight,
+                title = "You",
+                subtitle = myRole.ifBlank { "Attendee" },
+                style = myStyle,
+                isLeft = true,
+                modifier = Modifier.graphicsLayer {
+                    translationX = -((cardWidth.toPx() + gapAnim.value.dp.toPx()) / 2f)
+                },
+            )
+
+            HandshakeHalfCard(
+                width = cardWidth,
+                height = cardHeight,
+                title = peerTitle,
+                subtitle = peerSubtitle,
+                style = peerStyle,
+                isLeft = false,
+                textAlpha = { if (state is ExchangeState.Done) revealAlpha.value else 1f },
+                modifier = Modifier.graphicsLayer {
+                    translationX = (cardWidth.toPx() + gapAnim.value.dp.toPx()) / 2f
+                },
+            )
+
+            if (state is ExchangeState.Done) {
+                Canvas(Modifier.matchParentSize()) {
+                    val p = finishProgress.value
+                    if (p > 0f) {
+                        val bloom = sin(p * PI.toFloat()).coerceAtLeast(0f)
+                        val cardW = cardWidth.toPx()
+                        val cardH = cardHeight.toPx()
+                        val handCenter = Offset(center.x, center.y + cardH * 0.025f)
+
+                        // Soft glow centered where the two reaching hands meet across the 4.dp seam.
+                        val glowRadius = cardW * (0.24f + 0.14f * bloom)
+                        val glowAlpha = (bloom * 0.40f + p * 0.22f).coerceIn(0f, 0.55f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    pulseColor.copy(alpha = glowAlpha),
+                                    connectGlowColor.copy(alpha = glowAlpha * 0.45f),
+                                    Color.Transparent,
+                                ),
+                                center = handCenter,
+                                radius = glowRadius,
+                            ),
+                            radius = glowRadius,
+                            center = handCenter,
+                        )
+                        if (bloom > 0.02f) {
+                            val coreRadius = cardW * 0.10f * bloom
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.White.copy(alpha = bloom * 0.42f), Color.Transparent),
+                                    center = handCenter,
+                                    radius = coreRadius.coerceAtLeast(1f),
+                                ),
+                                radius = coreRadius,
+                                center = handCenter,
+                            )
+                        }
+
+                        // Three crisp 4-point sparkles clamped safely inside small phone bounds.
+                        val pairHalfW = cardW + 2.dp.toPx()
+                        val leftX = (center.x - pairHalfW - 10.dp.toPx()).coerceAtLeast(8.dp.toPx())
+                        val rightX = (center.x + pairHalfW + 10.dp.toPx()).coerceAtMost(size.width - 8.dp.toPx())
+                        val rightLowerX = (center.x + pairHalfW + 8.dp.toPx()).coerceAtMost(size.width - 7.dp.toPx())
+                        val sparkAlpha = (p * 1.35f).coerceIn(0f, 0.88f)
+                        val sparkScale = 0.35f + 0.65f * p + 0.16f * bloom
+                        val sparkColor = pulseColor.copy(alpha = sparkAlpha)
+
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(leftX, center.y - cardH * 0.30f),
+                            radius = 6.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(rightX, center.y - cardH * 0.06f),
+                            radius = 5.5.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                        drawFourPointSparkle(
+                            path = sparklePath,
+                            center = Offset(rightLowerX, center.y + cardH * 0.32f),
+                            radius = 4.5.dp.toPx() * sparkScale,
+                            color = sparkColor,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HandshakeHalfCard(
+    width: Dp,
+    height: Dp,
+    title: String,
+    subtitle: String,
+    style: CardStyle,
+    isLeft: Boolean,
+    textAlpha: () -> Float = { 1f },
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val markHeight = height * 0.62f
+    val markWidth = markHeight * MARK_ASPECT_RATIO
+    val scrimColor = if (style == CardStyle.White) Color.White.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.50f)
+
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .clip(shape)
+            .background(cardGradient(style))
+            .border(1.dp, style.border, shape),
+    ) {
+        // Slice the symmetric twin-figure logo down its exact 50% vertical centerline so both inner arms align.
+        HailoMarkLogo(
+            style = style,
+            modifier = Modifier
+                .align(if (isLeft) Alignment.CenterEnd else Alignment.CenterStart)
+                .height(markHeight)
+                .offset(x = if (isLeft) markWidth * 0.50f else -markWidth * 0.50f),
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(height * 0.40f)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, scrimColor))),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Image(
+                painter = painterResource(style.wordmarkResource()),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(11.dp),
+            )
+            Column(
+                modifier = Modifier.graphicsLayer { alpha = textAlpha() },
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 13.sp,
+                    color = style.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.sp,
+                        color = style.subInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
