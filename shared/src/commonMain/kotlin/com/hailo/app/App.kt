@@ -1522,8 +1522,8 @@ fun HandshakeScreen(
                             role = user?.courseOrRole ?: "",
                             skills = mySkills,
                             style = myCardStyle,
-                            showBrandHeader = false,
-                            showInitials = true,
+                            showBrandHeader = true,
+                            showInitials = false,
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm)) {

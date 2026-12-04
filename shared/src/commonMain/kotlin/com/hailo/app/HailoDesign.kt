@@ -1703,8 +1703,8 @@ internal fun ReceivedProfile(
                 role = card.courseOrRole,
                 skills = if (expanded) emptyList() else card.skills,
                 style = CardStyle.Black,
-                showBrandHeader = false,
-                showInitials = true,
+                showBrandHeader = true,
+                showInitials = false,
             )
             if (expanded) {
                 Column(
