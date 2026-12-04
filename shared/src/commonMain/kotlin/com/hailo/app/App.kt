@@ -835,20 +835,20 @@ fun NearbyScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = HailoSpacing.Lg, vertical = 28.dp),
+                        .padding(horizontal = HailoSpacing.Md, vertical = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(HailoColors.SelectedContainer),
                         contentAlignment = Alignment.Center,
                     ) {
                         RadarIcon(
                             color = HailoColors.PrimaryAction,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                     Text(
@@ -891,7 +891,7 @@ fun NearbyScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -939,12 +939,12 @@ fun NearbyScreen(
                                 contentColor = HailoColors.PrimaryText,
                             ),
                             border = BorderStroke(1.dp, HailoColors.Outline),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp),
                         ) {
                             Text(
                                 text = "Stop Bluetooth",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -957,12 +957,12 @@ fun NearbyScreen(
                                 containerColor = HailoColors.PrimaryAction,
                                 contentColor = HailoColors.OnPrimaryAction,
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp),
                         ) {
                             Text(
                                 text = "Pair Bluetooth",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -979,19 +979,20 @@ fun NearbyScreen(
                             disabledContentColor = HailoColors.DisabledContent,
                         ),
                         border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.4f)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp),
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = "Tap NFC",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "Coming soon",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
                                 maxLines = 1,
                             )
                         }
@@ -1009,13 +1010,13 @@ fun NearbyScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 40.dp)
+                                .defaultMinSize(minHeight = 34.dp)
                                 .clip(RoundedCornerShape(HailoRadii.Pill))
                                 .background(if (radar) HailoColors.VerifiedContainer else Color.Transparent)
                                 .clickable(role = Role.Tab) { radar = true },
@@ -1023,7 +1024,7 @@ fun NearbyScreen(
                         ) {
                             Text(
                                 text = "Radar",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (radar) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (radar) HailoColors.ActiveConnection else HailoColors.SupportingText,
                             )
@@ -1031,7 +1032,7 @@ fun NearbyScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .defaultMinSize(minHeight = 40.dp)
+                                .defaultMinSize(minHeight = 34.dp)
                                 .clip(RoundedCornerShape(HailoRadii.Pill))
                                 .background(if (!radar) HailoColors.VerifiedContainer else Color.Transparent)
                                 .clickable(role = Role.Tab) { radar = false },
@@ -1039,7 +1040,7 @@ fun NearbyScreen(
                         ) {
                             Text(
                                 text = "List",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (!radar) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (!radar) HailoColors.ActiveConnection else HailoColors.SupportingText,
                             )
@@ -1155,7 +1156,7 @@ private fun SignalRadar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
         ) {
             Row(
@@ -1193,7 +1194,7 @@ private fun SignalRadar(
                 )
             }
 
-            Canvas(Modifier.fillMaxWidth().height(172.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(140.dp)) {
                 val radius = size.minDimension * 0.44f
                 val axisColor = rings.copy(alpha = 0.35f)
                 drawCircle(
@@ -1472,7 +1473,7 @@ fun SavedScreen(vm: HailoViewModel) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1498,8 +1499,8 @@ fun SavedScreen(vm: HailoViewModel) {
                                 disabledContentColor = HailoColors.DisabledContent,
                             ),
                             border = BorderStroke(1.dp, HailoColors.Outline.copy(alpha = 0.4f)),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 34.dp),
                         ) {
                             Text("Sync now", style = MaterialTheme.typography.labelMedium)
                         }
@@ -1516,20 +1517,20 @@ fun SavedScreen(vm: HailoViewModel) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = HailoSpacing.Lg, vertical = 28.dp),
+                                .padding(horizontal = HailoSpacing.Md, vertical = 18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(44.dp)
                                     .clip(CircleShape)
                                     .background(HailoColors.SelectedContainer),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 PeopleIcon(
                                     color = HailoColors.PrimaryAction,
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                             Text(

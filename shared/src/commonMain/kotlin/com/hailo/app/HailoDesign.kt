@@ -166,20 +166,20 @@ internal object HailoColors {
 
 internal object HailoSpacing {
     val Xs = 4.dp
-    val Sm = 8.dp
-    val Md = 12.dp
-    val Lg = 16.dp
-    val Xl = 20.dp
+    val Sm = 6.dp
+    val Md = 10.dp
+    val Lg = 14.dp
+    val Xl = 16.dp
 }
 
 internal object HailoRadii {
-    val Field = 12.dp
-    val Card = 16.dp
+    val Field = 10.dp
+    val Card = 12.dp
     val Pill = 999.dp
 }
 
-// Landscape business-card ratio (~328x193 dp on a 360 dp phone; ~28 dp shorter than 1.481).
-private const val CARD_LANDSCAPE_RATIO = 1.70f
+// Compact landscape business-card ratio (~332x162 dp on a 360 dp phone).
+private const val CARD_LANDSCAPE_RATIO = 2.05f
 private const val MARK_ASPECT_RATIO = 364f / 512f
 
 private val ICON_STROKE = 1.6.dp
@@ -697,7 +697,7 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
         shape = shape,
         color = HailoColors.Surface,
         border = BorderStroke(1.dp, HailoColors.Outline),
-        modifier = modifier.fillMaxWidth().height(176.dp),
+        modifier = modifier.fillMaxWidth().height(144.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -722,13 +722,13 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
                 )
                 for (p in peers) {
                     drawLine(ringColor.copy(alpha = 0.55f), center, p, 1.dp.toPx())
-                    drawCircle(peerColor.copy(alpha = 0.22f), 8.dp.toPx(), p)
-                    drawCircle(peerColor, 3.5.dp.toPx(), p)
+                    drawCircle(peerColor.copy(alpha = 0.22f), 7.dp.toPx(), p)
+                    drawCircle(peerColor, 3.dp.toPx(), p)
                 }
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(HailoColors.SelectedContainer)
                     .border(1.5.dp, HailoColors.PrimaryAction, CircleShape),
@@ -736,7 +736,7 @@ internal fun AccountAccessHero(modifier: Modifier = Modifier) {
             ) {
                 HailoMarkLogo(
                     style = CardStyle.Black,
-                    modifier = Modifier.height(24.dp),
+                    modifier = Modifier.height(21.dp),
                 )
             }
         }
@@ -779,8 +779,8 @@ internal fun PeerListCard(
             },
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -806,7 +806,7 @@ internal fun PeerListCard(
             if (skills.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     skills.forEach { skill ->
                         HailoStatusPill(
@@ -844,18 +844,18 @@ internal fun PeerListCard(
                         1.dp,
                         if (interested) HailoColors.Outline.copy(alpha = 0.4f) else HailoColors.PrimaryAction.copy(alpha = 0.55f),
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                 ) {
                     if (interested) {
-                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                        CheckIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
                     } else {
-                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
+                        PeopleIcon(color = LocalContentColor.current, modifier = Modifier.size(14.dp))
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
                         text = if (interested) "Sent" else "Interested",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                     )
                 }
@@ -887,14 +887,15 @@ internal fun HailoStatusPill(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             leadingIcon?.invoke()
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.sp,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -911,13 +912,13 @@ internal fun HailoTopBar(
     showDemoButton: Boolean = SHOW_DEMO_TOOLS_BUTTON,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .defaultMinSize(minHeight = 48.dp)
+                .defaultMinSize(minHeight = 40.dp)
                 .clip(RoundedCornerShape(HailoRadii.Field))
                 .combinedClickable(
                     onClick = {},
@@ -930,7 +931,7 @@ internal fun HailoTopBar(
         ) {
             HailoWordmarkLogo(
                 darkInk = !HailoColors.IsDark,
-                modifier = Modifier.height(22.dp),
+                modifier = Modifier.height(20.dp),
             )
         }
 
@@ -1018,18 +1019,18 @@ private fun RowScope.BottomNavItem(
     Column(
         modifier = Modifier
             .weight(1f)
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minHeight = 42.dp)
             .clip(RoundedCornerShape(HailoRadii.Field))
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(HailoRadii.Pill))
                 .background(if (selected) HailoColors.SelectedContainer else Color.Transparent)
-                .padding(horizontal = 18.dp, vertical = 4.dp),
+                .padding(horizontal = 14.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center,
         ) {
             icon(contentColor)
@@ -1075,8 +1076,8 @@ internal fun HailoPrimaryButton(
             disabledContainerColor = HailoColors.DisabledContainer,
             disabledContentColor = HailoColors.DisabledContent,
         ),
-        contentPadding = PaddingValues(horizontal = HailoSpacing.Xl, vertical = 14.dp),
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp),
         content = content,
     )
 }
@@ -1099,8 +1100,8 @@ internal fun HailoSecondaryButton(
             disabledContentColor = HailoColors.DisabledContent,
         ),
         border = BorderStroke(1.dp, if (enabled) HailoColors.Outline else HailoColors.Outline.copy(alpha = 0.4f)),
-        contentPadding = PaddingValues(horizontal = HailoSpacing.Xl, vertical = 12.dp),
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp),
         content = content,
     )
 }
@@ -1179,12 +1180,12 @@ internal fun DemoToolsSheet(
                         containerColor = HailoColors.PrimaryAction,
                         contentColor = HailoColors.OnPrimaryAction,
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
                 ) {
                     Text(
                         text = "Simulate peer",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1198,12 +1199,12 @@ internal fun DemoToolsSheet(
                         contentColor = HailoColors.PrimaryText,
                     ),
                     border = BorderStroke(1.dp, HailoColors.Outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
                 ) {
                     Text(
                         text = "Simulate exchange",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1222,10 +1223,10 @@ internal fun DemoToolsSheet(
                         contentColor = HailoColors.PrimaryText,
                     ),
                     border = BorderStroke(1.dp, HailoColors.Outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
                 ) {
-                    Text("Clear peers", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text("Clear peers", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onPreviewLogin,
@@ -1235,10 +1236,10 @@ internal fun DemoToolsSheet(
                         contentColor = HailoColors.PrimaryText,
                     ),
                     border = BorderStroke(1.dp, HailoColors.Outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp),
                 ) {
-                    Text("Preview login", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text("Preview login", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
 
@@ -1453,17 +1454,17 @@ internal fun Badge(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, top = 18.dp, bottom = 18.dp, end = visibleMarkEndPadding),
+                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = visibleMarkEndPadding),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (showInitials) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(if (style == CardStyle.Black) HailoDarkPalette.background else Color.White)
                             .border(1.dp, style.border, CircleShape),
@@ -1471,7 +1472,7 @@ internal fun Badge(
                     ) {
                         Text(
                             text = initialsOf(name),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (style == CardStyle.Black) HailoDarkPalette.primaryText else HailoDarkPalette.background,
                         )
@@ -1482,15 +1483,15 @@ internal fun Badge(
                         painter = painterResource(style.wordmarkResource()),
                         contentDescription = "HaiLO",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.height(if (showInitials) 15.dp else 18.dp),
+                        modifier = Modifier.height(if (showInitials) 13.dp else 16.dp),
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = name,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     color = style.ink,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1498,8 +1499,7 @@ internal fun Badge(
                 if (role.isNotBlank()) {
                     Text(
                         text = role,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = 15.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = style.subInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1548,12 +1548,12 @@ internal fun EventInvitationCard(code: String) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             HailoWordmarkLogo(
                 darkInk = false,
-                modifier = Modifier.height(18.dp),
+                modifier = Modifier.height(15.dp),
             )
 
             Column(
@@ -1710,8 +1710,8 @@ internal fun ReceivedProfile(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(HailoSpacing.Lg),
-                    verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (card.skills.isNotEmpty()) {
                         FlowRow(
@@ -1960,10 +1960,10 @@ internal fun HandshakeCardPair(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = HailoSpacing.Sm),
+            .padding(vertical = HailoSpacing.Xs),
     ) {
-        val cardWidth = ((maxWidth - 40.dp) / 2f).coerceIn(104.dp, 136.dp)
-        val cardHeight = cardWidth * 1.38f
+        val cardWidth = ((maxWidth - 40.dp) / 2f).coerceIn(96.dp, 120.dp)
+        val cardHeight = cardWidth * 1.32f
 
         Box(
             modifier = Modifier
