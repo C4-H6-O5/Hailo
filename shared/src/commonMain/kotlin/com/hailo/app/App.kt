@@ -1544,7 +1544,32 @@ fun HandshakeScreen(
             )
         }
         when (val current = previewState ?: state) {
-            ExchangeState.Idle -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
+            ExchangeState.Idle -> {
+                when (val nfc = nfcState) {
+                    is NfcState.Ready -> {
+                        Text("Hold phones back-to-back", style = MaterialTheme.typography.headlineLarge)
+                        HailoStatusPill(
+                            text = "NFC active · encrypted token tap",
+                            containerColor = HailoColors.VerifiedContainer,
+                            contentColor = HailoColors.ActiveConnection,
+                            borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = "Tap the upper-middle backs of both phones together and hold steady for 2 seconds.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    is NfcState.Failed -> {
+                        Text("NFC tap interrupted", style = MaterialTheme.typography.headlineLarge)
+                        Text(nfc.reason, style = MaterialTheme.typography.bodyMedium)
+                        HailoPrimaryButton(onClick = { vm.startNfcFallback() }) {
+                            Text("Retry NFC tap", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    else -> Text("Ready to meet?", style = MaterialTheme.typography.headlineLarge)
+                }
+            }
             is ExchangeState.Waiting -> {
                 val label = "#${current.peerId.toString().takeLast(4)}"
                 var secondsLeft by remember(current.peerId) { mutableStateOf(30) }
@@ -1570,6 +1595,30 @@ fun HandshakeScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = HailoColors.SupportingText,
                 )
+                if (previewState == null && vm.nfcSupported) {
+                    HailoSecondaryButton(
+                        onClick = { vm.startNfcFallback() },
+                        enabled = nfcState !is NfcState.Ready,
+                    ) {
+                        Text(
+                            text = if (nfcState is NfcState.Ready) "Hold phones back-to-back…" else "Use NFC tap instead",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    when (val nfc = nfcState) {
+                        is NfcState.Ready -> Text(
+                            text = "NFC ready — hold phone backs together (upper-middle) for 2 seconds.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.ActiveConnection,
+                        )
+                        is NfcState.Failed -> Text(
+                            text = nfc.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HailoColors.SupportingText,
+                        )
+                        else -> Unit
+                    }
+                }
             }
             is ExchangeState.Connecting -> {
                 val label = "#${current.peerId.toString().takeLast(4)}"
@@ -1648,7 +1697,7 @@ fun HandshakeScreen(
                     }
                     when (val nfc = nfcState) {
                         is NfcState.Ready -> Text(
-                            text = "NFC active on both phones — hold backs together for 2 seconds.",
+                            text = "NFC active on both phones — hold backs together (upper-middle) for 2 seconds.",
                             style = MaterialTheme.typography.bodySmall,
                             color = HailoColors.ActiveConnection,
                         )

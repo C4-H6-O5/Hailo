@@ -60,6 +60,7 @@ class HailoViewModel(
     private var mySkillMask = Skills.KOTLIN
     private val eventHash = MutableStateFlow(0)
     private var currentEventSecret: String = DEFAULT_EVENT_SECRET
+    private var lastTargetPeerId: Long? = null
     private val notifiedPeers = mutableSetOf<Long>()
 
     val user: StateFlow<User?> = dao.observeUser()
@@ -352,6 +353,7 @@ class HailoViewModel(
         nfcExchanger.start(
             myId = myId,
             eventSecret = activeEventSecret(),
+            peerId = lastTargetPeerId,
             myCard = { buildMyCard() },
             onCardReceived = { card, at -> recordConnection(card, "NFC", at) },
         )
@@ -369,6 +371,7 @@ class HailoViewModel(
         scanner.stop()
         exchanger.stop()
         nfcExchanger.stop()
+        lastTargetPeerId = null
         _demoExchange.value = null
         _running.value = false
     }
@@ -376,6 +379,7 @@ class HailoViewModel(
     fun markInterested(id: Long) = viewModelScope.launch {
         _demoExchange.value = null
         nfcExchanger.stop()
+        lastTargetPeerId = id
         dao.markInterested(id)
         if (_running.value) {
             scanner.setScanPaused(true)

@@ -2,6 +2,7 @@ package com.hailo.app.exchange
 
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
+import android.util.Log
 import com.hailo.app.model.CardPayload
 import com.hailo.app.model.cardFromJson
 import java.io.ByteArrayOutputStream
@@ -14,11 +15,13 @@ class HailoHceService : HostApduService() {
     override fun processCommandApdu(commandApdu: ByteArray?, extras: Bundle?): ByteArray {
         val apdu = commandApdu ?: return SW_ERROR
         val localBytes = activeLocalCardBytes ?: return SW_NOT_FOUND
+        lastApduMs = System.currentTimeMillis()
 
         // SELECT AID (00 A4 04 00 Lc AID...)
         if (apdu.size >= 5 && apdu[0] == 0x00.toByte() && apdu[1] == 0xA4.toByte() && apdu[2] == 0x04.toByte()) {
             incomingBuffer.reset()
             peerTokenVerified = false
+            Log.d(TAG, "HCE: SELECT AID ok")
             return SW_OK
         }
 
@@ -30,17 +33,19 @@ class HailoHceService : HostApduService() {
             val verifier = verifyPeerToken ?: return SW_NOT_FOUND
             val ok = verifier(tokenStr)
             peerTokenVerified = ok
+            Log.d(TAG, "HCE: PUT_TOKEN verified=$ok")
             return if (ok) SW_OK else SW_SECURITY_ERROR
         }
 
-        // GET_TOKEN (80 04 00 00) — returns HCE's NFC_TAP token only after reader's token verified
+        // GET_TOKEN (80 04 00 00 [Le]) — returns HCE's NFC_TAP token only after reader's token verified
         if (apdu.size >= 4 && apdu[0] == CLA_HAILO && apdu[1] == INS_GET_TOKEN) {
             if (!peerTokenVerified) return SW_SECURITY_ERROR
             val token = issueLocalToken?.invoke() ?: return SW_ERROR
+            Log.d(TAG, "HCE: GET_TOKEN sent (${token.length} chars)")
             return token.encodeToByteArray() + SW_OK
         }
 
-        // GET_CHUNK (80 02 P1=chunkIndex P2=00) — blocked until peer token verified
+        // GET_CHUNK (80 02 P1=chunkIndex P2=00 [Le]) — blocked until peer token verified
         if (apdu.size >= 4 && apdu[0] == CLA_HAILO && apdu[1] == INS_GET_CHUNK) {
             if (!peerTokenVerified) return SW_SECURITY_ERROR
             val index = apdu[2].toInt() and 0xFF
@@ -64,6 +69,7 @@ class HailoHceService : HostApduService() {
                 incomingBuffer.reset()
                 val card = runCatching { cardFromJson(json) }.getOrNull() ?: return SW_ERROR
                 peerTokenVerified = false
+                Log.d(TAG, "HCE: received full peer card")
                 onPeerCard?.invoke(card)
             }
             return SW_OK
@@ -78,6 +84,7 @@ class HailoHceService : HostApduService() {
     }
 
     companion object {
+        private const val TAG = "HailoNFC"
         val AID_BYTES = byteArrayOf(
             0xF0.toByte(), 0x48, 0x41, 0x49, 0x4C, 0x4F, 0x01,
         )
@@ -96,6 +103,9 @@ class HailoHceService : HostApduService() {
         val SW_ERROR = byteArrayOf(0x6F.toByte(), 0x00)
 
         @Volatile
+        var lastApduMs: Long = 0L
+
+        @Volatile
         var activeLocalCardBytes: ByteArray? = null
 
         @Volatile
@@ -112,6 +122,7 @@ class HailoHceService : HostApduService() {
             verifyPeerToken = null
             issueLocalToken = null
             onPeerCard = null
+            lastApduMs = 0L
         }
     }
 }

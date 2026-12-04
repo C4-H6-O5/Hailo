@@ -12,6 +12,7 @@ class IosNfcExchanger : NfcExchanger {
     override fun start(
         myId: Long,
         eventSecret: String,
+        peerId: Long?,
         myCard: suspend () -> CardPayload,
         onCardReceived: suspend (CardPayload, Long) -> Unit,
     ) {

@@ -17,6 +17,7 @@ interface NfcExchanger {
     fun start(
         myId: Long,
         eventSecret: String,
+        peerId: Long? = null,
         myCard: suspend () -> CardPayload,
         onCardReceived: suspend (CardPayload, Long) -> Unit,
     )
