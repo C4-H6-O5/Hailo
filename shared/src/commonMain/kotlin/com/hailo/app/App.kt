@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -80,6 +81,7 @@ fun App(
 ) {
     val vm = viewModel { HailoViewModel(db.dao(), scanner, exchanger) }
     val screen by vm.screen.collectAsState()
+    val user by vm.user.collectAsState()
     val bleStatus by vm.bleStatus.collectAsState()
     val rejected by vm.rejected.collectAsState()
     val exchangeState by vm.exchangeState.collectAsState()
@@ -143,7 +145,13 @@ fun App(
     val focusManager = LocalFocusManager.current
 
     val activePreview = previewExchange
-    val showBottomNav = activePreview == null && !previewLogin && (screen == Screen.Nearby || screen == Screen.Saved)
+    val showBottomNav = !previewLogin && (
+        screen == Screen.Nearby ||
+            screen == Screen.Saved ||
+            screen == Screen.Handshake ||
+            activePreview != null ||
+            (screen == Screen.Onboarding && user != null)
+        )
     val topStatusLabel = if (screen == Screen.Saved && activePreview == null && !previewLogin) "On this phone" else "Offline"
 
     HailoTheme(darkTheme = isDarkTheme) {
@@ -318,8 +326,15 @@ fun OnboardingScreen(
     var role by remember(user) { mutableStateOf(user?.courseOrRole ?: "") }
     var link by remember(user) { mutableStateOf(user?.socialLink ?: "") }
     var bio by remember(user) { mutableStateOf(user?.bio ?: "") }
-    var skillMask by remember(user) { mutableStateOf(user?.skillMask ?: Skills.KOTLIN) }
+    var skillMask by remember(user) { mutableStateOf((user?.skillMask ?: 0) and Skills.KOTLIN.inv()) }
     var skillsExpanded by rememberSaveable { mutableStateOf(false) }
+    // Temporary UI-only custom skills (not persisted to Room or broadcast until backend supports customSkills).
+    var customSkillsRaw by rememberSaveable { mutableStateOf("") }
+    var addingCustomSkill by rememberSaveable { mutableStateOf(false) }
+    var customSkillDraft by rememberSaveable { mutableStateOf("") }
+    val customSkills = remember(customSkillsRaw) {
+        customSkillsRaw.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     val fieldShape = RoundedCornerShape(HailoRadii.Field)
     val fieldColors = hailoTextFieldColors()
@@ -391,7 +406,7 @@ fun OnboardingScreen(
                     value = email,
                     onValueChange = { email = it },
                     label = { Text("Email") },
-                    placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
+                    placeholder = { Text("xxxxx@example.com", color = HailoColors.Outline) },
                     singleLine = true,
                     shape = fieldShape,
                     colors = fieldColors,
@@ -422,7 +437,7 @@ fun OnboardingScreen(
                                 "CS Student",
                                 "",
                                 "",
-                                Skills.KOTLIN,
+                                Skills.UI_UX,
                             )
                         }
                     },
@@ -467,7 +482,7 @@ fun OnboardingScreen(
                     value = email,
                     onValueChange = { email = it },
                     label = { Text("Email") },
-                    placeholder = { Text("mika@example.com", color = HailoColors.Outline) },
+                    placeholder = { Text("xxxxx@example.com", color = HailoColors.Outline) },
                     singleLine = true,
                     shape = fieldShape,
                     colors = fieldColors,
@@ -532,6 +547,9 @@ fun OnboardingScreen(
         AuthStep.CardForm -> Unit
     }
 
+    val selectableSkills = remember { Skills.all.filter { it.second != Skills.KOTLIN } }
+    val selectableMask = skillMask and Skills.KOTLIN.inv()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -540,17 +558,23 @@ fun OnboardingScreen(
             .padding(bottom = HailoSpacing.Xl),
         verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
     ) {
-        ScreenEyebrow(label = if (user != null && !forceAuthPreview) "MY PROFILE" else "CARD SETUP")
-
-        Text(
-            text = if (user != null) "Edit card" else "Make your card",
-            style = MaterialTheme.typography.headlineLarge,
-        )
+        if (user != null && !forceAuthPreview) {
+            Text(
+                text = "MY PROFILE",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+        } else {
+            ScreenEyebrow(label = "CARD SETUP")
+            Text(
+                text = "Make your card",
+                style = MaterialTheme.typography.headlineLarge,
+            )
+        }
 
         Badge(
-            name = name.trim().ifBlank { "Your name" },
-            role = role.trim().ifBlank { "Course or role" },
-            skills = Skills.names(skillMask),
+            name = name.trim().ifBlank { "xxxxx" },
+            role = role.trim().ifBlank { "Course or Affiliation" },
+            skills = Skills.names(selectableMask) + customSkills,
             style = cardStyle,
             showBrandHeader = true,
             showInitials = false,
@@ -560,7 +584,7 @@ fun OnboardingScreen(
             value = name,
             onValueChange = { name = it },
             label = { Text("Name") },
-            placeholder = { Text("Mika Reyes", color = HailoColors.Outline) },
+            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
             leadingIcon = {
                 PersonIcon(
                     color = HailoColors.SupportingText,
@@ -576,8 +600,8 @@ fun OnboardingScreen(
         OutlinedTextField(
             value = role,
             onValueChange = { role = it },
-            label = { Text("Course or role") },
-            placeholder = { Text("Product designer", color = HailoColors.Outline) },
+            label = { Text("Course or Affiliation") },
+            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
             singleLine = true,
             shape = fieldShape,
             colors = fieldColors,
@@ -591,66 +615,169 @@ fun OnboardingScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(HailoSpacing.Md),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Skills",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = HailoColors.SupportingText,
-                    )
-                    val showAllSkills = skillsExpanded || skillMask == 0
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Skills.all.forEach { (label, bit) ->
-                            val selected = (skillMask and bit) != 0
-                            if (showAllSkills || selected) {
+                        Text(
+                            text = "Skills",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = HailoColors.SupportingText,
+                        )
+                        if (customSkills.isNotEmpty() || addingCustomSkill) {
+                            HailoStatusPill(
+                                text = "Custom · local only",
+                                containerColor = HailoColors.VerifiedContainer,
+                                contentColor = HailoColors.ActiveConnection,
+                                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.4f),
+                            )
+                        }
+                    }
+                    val showAllSkills = skillsExpanded || selectableMask == 0
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            selectableSkills.forEach { (label, bit) ->
+                                val selected = (selectableMask and bit) != 0
+                                if (showAllSkills || selected) {
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { skillMask = selectableMask xor bit },
+                                        shape = RoundedCornerShape(HailoRadii.Pill),
+                                        leadingIcon = if (selected) {
+                                            {
+                                                CheckIcon(
+                                                    color = HailoColors.OnSelectedContainer,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                            }
+                                        } else null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = HailoColors.Background,
+                                            labelColor = HailoColors.SupportingText,
+                                            selectedContainerColor = HailoColors.SelectedContainer,
+                                            selectedLabelColor = HailoColors.OnSelectedContainer,
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = HailoColors.Outline,
+                                            selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
+                                        ),
+                                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    )
+                                }
+                            }
+                            customSkills.forEach { term ->
                                 FilterChip(
-                                    selected = selected,
-                                    onClick = { skillMask = skillMask xor bit },
+                                    selected = true,
+                                    onClick = {
+                                        customSkillsRaw = customSkills
+                                            .filterNot { it.equals(term, ignoreCase = true) }
+                                            .joinToString("|")
+                                    },
                                     shape = RoundedCornerShape(HailoRadii.Pill),
-                                    leadingIcon = if (selected) {
-                                        {
-                                            CheckIcon(
-                                                color = HailoColors.OnSelectedContainer,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    } else null,
+                                    leadingIcon = {
+                                        CheckIcon(
+                                            color = HailoColors.OnSelectedContainer,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = HailoColors.Background,
-                                        labelColor = HailoColors.SupportingText,
                                         selectedContainerColor = HailoColors.SelectedContainer,
                                         selectedLabelColor = HailoColors.OnSelectedContainer,
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
-                                        selected = selected,
+                                        selected = true,
                                         borderColor = HailoColors.Outline,
                                         selectedBorderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
                                     ),
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    label = { Text(term, style = MaterialTheme.typography.labelMedium) },
                                 )
                             }
+                            AssistChip(
+                                onClick = { skillsExpanded = !skillsExpanded },
+                                shape = RoundedCornerShape(HailoRadii.Pill),
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = HailoColors.Background,
+                                    labelColor = HailoColors.PrimaryText,
+                                ),
+                                border = BorderStroke(1.dp, HailoColors.Outline),
+                                label = {
+                                    Text(
+                                        text = if (showAllSkills) "Done" else "Edit skills",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                },
+                            )
+                            AssistChip(
+                                onClick = { addingCustomSkill = !addingCustomSkill },
+                                shape = RoundedCornerShape(HailoRadii.Pill),
+                                colors = AssistChipDefaults.assistChipColors(
+                                    containerColor = HailoColors.Background,
+                                    labelColor = HailoColors.PrimaryAction,
+                                ),
+                                border = BorderStroke(1.dp, HailoColors.PrimaryAction.copy(alpha = 0.45f)),
+                                label = {
+                                    Text(
+                                        text = "Add your own",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                },
+                            )
                         }
-                        AssistChip(
-                            onClick = { skillsExpanded = !skillsExpanded },
-                            shape = RoundedCornerShape(HailoRadii.Pill),
-                            colors = AssistChipDefaults.assistChipColors(
-                                containerColor = HailoColors.Background,
-                                labelColor = HailoColors.PrimaryText,
-                            ),
-                            border = BorderStroke(1.dp, HailoColors.Outline),
-                            label = {
-                                Text(
-                                    text = if (showAllSkills) "Done" else "Edit skills",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            },
-                        )
+                    }
+
+                    if (addingCustomSkill) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = customSkillDraft,
+                                onValueChange = { raw ->
+                                    customSkillDraft = raw.filter { !it.isWhitespace() }.take(18)
+                                },
+                                placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+                                singleLine = true,
+                                shape = fieldShape,
+                                colors = fieldColors,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                enabled = customSkillDraft.isNotBlank(),
+                                onClick = {
+                                    val term = customSkillDraft.trim()
+                                    val exists = customSkills.any { it.equals(term, ignoreCase = true) } ||
+                                        selectableSkills.any { it.first.equals(term, ignoreCase = true) }
+                                    if (term.isNotEmpty() && !exists) {
+                                        customSkillsRaw = (customSkills + term).joinToString("|")
+                                    }
+                                    customSkillDraft = ""
+                                    addingCustomSkill = false
+                                },
+                                shape = RoundedCornerShape(HailoRadii.Pill),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HailoColors.PrimaryAction,
+                                    contentColor = HailoColors.OnPrimaryAction,
+                                    disabledContainerColor = HailoColors.DisabledContainer,
+                                    disabledContentColor = HailoColors.DisabledContent,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                            ) {
+                                Text("Add", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
 
@@ -663,8 +790,8 @@ fun OnboardingScreen(
         OutlinedTextField(
             value = link,
             onValueChange = { link = it },
-            label = { Text("Profile link") },
-            placeholder = { Text("linkedin.com/in/mikareyes", color = HailoColors.Outline) },
+            label = { Text("LinkedIn or GitHub profile link") },
+            placeholder = { Text("linkedin.com/in/xxxxx or github.com/xxxxx", color = HailoColors.Outline) },
             leadingIcon = {
                 LinkIcon(
                     color = HailoColors.SupportingText,
@@ -681,7 +808,7 @@ fun OnboardingScreen(
             value = bio,
             onValueChange = { bio = it },
             label = { Text("Short bio") },
-            placeholder = { Text("Building offline mobile tools.", color = HailoColors.Outline) },
+            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
             maxLines = 3,
             shape = fieldShape,
             colors = fieldColors,
@@ -697,7 +824,7 @@ fun OnboardingScreen(
                     role.trim().ifBlank { "CS Student" },
                     link.trim(),
                     bio.trim(),
-                    skillMask,
+                    selectableMask,
                 )
             },
             enabled = name.isNotBlank(),
@@ -717,13 +844,6 @@ fun OnboardingScreen(
         if (user != null) {
             HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.55f))
             ThemeModeToggle(isDark = isDarkTheme, onDarkChange = onDarkThemeChange)
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = onBackToNearby) {
-                    ArrowLeftIcon(color = HailoColors.PrimaryAction, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Back to Nearby", color = HailoColors.PrimaryAction, style = MaterialTheme.typography.labelLarge)
-                }
-            }
         }
     }
 }
