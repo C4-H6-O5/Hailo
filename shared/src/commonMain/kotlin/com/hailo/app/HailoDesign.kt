@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,12 +46,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -570,6 +573,39 @@ internal fun EventTicketIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
+internal fun PlusIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val sw = ICON_STROKE.toPx()
+        drawLine(color, Offset(size.width * 0.50f, size.height * 0.18f), Offset(size.width * 0.50f, size.height * 0.82f), sw, StrokeCap.Round)
+        drawLine(color, Offset(size.width * 0.18f, size.height * 0.50f), Offset(size.width * 0.82f, size.height * 0.50f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+internal fun CopyIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val stroke = Stroke(ICON_STROKE.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.32f, h * 0.32f),
+            size = Size(w * 0.56f, h * 0.56f),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = stroke,
+        )
+        val backPath = Path().apply {
+            moveTo(w * 0.32f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.68f)
+            lineTo(w * 0.14f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.14f)
+            lineTo(w * 0.68f, h * 0.32f)
+        }
+        drawPath(backPath, color, style = stroke)
+    }
+}
+
+@Composable
 internal fun SunIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val stroke = ICON_STROKE.toPx()
@@ -937,19 +973,23 @@ internal fun HailoTopBar(
         }
 
         if (showDemoButton) {
-            HailoStatusPill(
-                text = "Demo tools",
-                containerColor = HailoColors.Surface,
-                contentColor = HailoColors.SupportingText,
-                borderColor = HailoColors.Outline,
-                leadingIcon = {
+            Surface(
+                shape = CircleShape,
+                color = HailoColors.Surface,
+                border = BorderStroke(1.dp, HailoColors.Outline),
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onOpenDemoTools)
+                    .semantics { contentDescription = "Open demo tools" },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     DemoToolsIcon(
                         color = HailoColors.SupportingText,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                },
-                onClick = onOpenDemoTools,
-            )
+                }
+            }
         } else {
             HailoStatusPill(text = statusLabel)
         }
@@ -1364,12 +1404,16 @@ internal fun EventDetailsSheet(
     eventDate: String,
     running: Boolean,
     peerCount: Int,
+    organizerShareCode: String? = null,
     onChangeEvent: () -> Unit,
     onLeaveEvent: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(organizerShareCode) { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1406,6 +1450,44 @@ internal fun EventDetailsSheet(
                     DiagnosticRow("Date", eventDate)
                     DiagnosticRow("Discovery", if (running) "Finding connections…" else "Discovery paused")
                     DiagnosticRow("Nearby", "$peerCount nearby")
+                    if (!organizerShareCode.isNullOrBlank()) {
+                        HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.4f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Share code",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
+                                    text = organizerShareCode,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = HailoColors.ActiveConnection,
+                                )
+                            }
+                            HailoStatusPill(
+                                text = if (copied) "Copied" else "Copy",
+                                containerColor = HailoColors.VerifiedContainer,
+                                contentColor = HailoColors.ActiveConnection,
+                                borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                                leadingIcon = {
+                                    if (copied) {
+                                        CheckIcon(HailoColors.ActiveConnection, Modifier.size(12.dp))
+                                    } else {
+                                        CopyIcon(HailoColors.ActiveConnection, Modifier.size(12.dp))
+                                    }
+                                },
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(organizerShareCode))
+                                    copied = true
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1684,9 +1766,13 @@ internal fun Badge(
 internal fun EventInvitationCard(
     code: String,
     style: CardStyle = CardStyle.Black,
+    eventName: String? = null,
+    eventDate: String? = null,
 ) {
     val cleanCode = code.trim().ifBlank { "CICS-2026" }
-    val isDefaultEvent = cleanCode.equals("CICS-2026", ignoreCase = true)
+    val isDefaultEvent = eventName.isNullOrBlank() && cleanCode.equals("CICS-2026", ignoreCase = true)
+    val customTitle = eventName?.trim().orEmpty()
+    val customDate = eventDate?.trim().orEmpty()
     val shape = RoundedCornerShape(HailoRadii.Card)
 
     BoxWithConstraints(
@@ -1725,7 +1811,16 @@ internal fun EventInvitationCard(
 
             val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (isDefaultEvent) {
+                if (customTitle.isNotEmpty()) {
+                    Text(
+                        text = customTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontFamily = displayFont,
+                        color = style.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (isDefaultEvent) {
                     Text(
                         text = "CICS",
                         style = MaterialTheme.typography.headlineLarge,
@@ -1751,10 +1846,78 @@ internal fun EventInvitationCard(
             }
 
             Text(
-                text = if (isDefaultEvent) "NOV 25, 2026" else "EVENT INVITATION",
+                text = when {
+                    customDate.isNotEmpty() -> customDate.uppercase()
+                    isDefaultEvent -> "NOV 25, 2026"
+                    else -> "EVENT INVITATION"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = style.subInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+internal fun MockEventQr(
+    code: String,
+    modifier: Modifier = Modifier,
+) {
+    // Deterministic lightweight mock QR pattern seeded from the generated code (no external dependency).
+    val seed = remember(code) { code.uppercase().hashCode() }
+    Surface(
+        shape = RoundedCornerShape(HailoRadii.Card),
+        color = Color.White,
+        border = BorderStroke(1.dp, HailoColors.Outline),
+        modifier = modifier.size(136.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(10.dp),
+        ) {
+            val grid = 17
+            val cell = size.minDimension / grid
+            val ink = HailoDarkPalette.background
+
+            fun drawFinder(col: Int, row: Int) {
+                for (r in 0 until 5) {
+                    for (c in 0 until 5) {
+                        val border = r == 0 || r == 4 || c == 0 || c == 4
+                        val core = r == 2 && c == 2
+                        if (border || core) {
+                            drawRect(
+                                color = ink,
+                                topLeft = Offset((col + c) * cell, (row + r) * cell),
+                                size = Size(cell + 0.4f, cell + 0.4f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            drawFinder(0, 0)
+            drawFinder(grid - 5, 0)
+            drawFinder(0, grid - 5)
+
+            for (r in 0 until grid) {
+                for (c in 0 until grid) {
+                    val inTopLeft = r < 6 && c < 6
+                    val inTopRight = r < 6 && c >= grid - 6
+                    val inBottomLeft = r >= grid - 6 && c < 6
+                    if (inTopLeft || inTopRight || inBottomLeft) continue
+                    val mix = (seed xor (r * 73856093) xor (c * 19349663))
+                    if ((mix and 3) == 0 || ((r + c) % 5 == 0 && (mix and 1) == 1)) {
+                        drawRect(
+                            color = ink,
+                            topLeft = Offset(c * cell, r * cell),
+                            size = Size(cell + 0.4f, cell + 0.4f),
+                        )
+                    }
+                }
+            }
         }
     }
 }
