@@ -24,6 +24,16 @@ class AndroidNotifier(context: Context) : Notifier {
     }
 
     @SuppressLint("MissingPermission")
+    override fun notifyIncomingInterest(peerShortId: Long) {
+        val label = "#${peerShortId.toString().takeLast(4)}"
+        postHighPriority(
+            id = INTEREST_NOTIFICATION_BASE + (peerShortId.hashCode() and 0x0FFF),
+            title = "$label is interested in you",
+            body = "Open Hailo and tap Interested too within 30 seconds.",
+        )
+    }
+
+    @SuppressLint("MissingPermission")
     override fun notifyConnected(peerShortId: Long, peerName: String) {
         val label = peerName.ifBlank { "#${peerShortId.toString().takeLast(4)}" }
         postHighPriority(
@@ -82,6 +92,7 @@ class AndroidNotifier(context: Context) : Notifier {
     private companion object {
         const val CHANNEL_ID = "hailo_matches_v2"
         const val MATCH_NOTIFICATION_BASE = 2000
+        const val INTEREST_NOTIFICATION_BASE = 3000
         const val CONNECTED_NOTIFICATION_BASE = 4000
     }
 }

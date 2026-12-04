@@ -24,5 +24,6 @@ interface ProximityScanner {
         onHit: (ScanHit) -> Unit,
     )
     fun setScanPaused(paused: Boolean) {}
+    suspend fun sendInterestBurst(targetPeerId: Long, durationMs: Long = 2_000L) {}
     fun stop()
 }

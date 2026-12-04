@@ -22,6 +22,7 @@ import com.hailo.app.notify.Notifier
 import com.hailo.app.proximity.BleStatus
 import com.hailo.app.proximity.ProximityScanner
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlin.random.Random
@@ -44,6 +45,8 @@ class HailoViewModel(
     val screen: StateFlow<Screen> = _screen
     fun go(s: Screen) {
         if (_screen.value == Screen.Handshake && s != Screen.Handshake) {
+            interestJob?.cancel()
+            interestJob = null
             (exchangeState.value as? ExchangeState.Confirming)?.let { confirming ->
                 viewModelScope.launch { dao.resetPeerInterest(confirming.preview.userId) }
             }
@@ -62,6 +65,15 @@ class HailoViewModel(
     private var currentEventSecret: String = DEFAULT_EVENT_SECRET
     private var lastTargetPeerId: Long? = null
     private val notifiedPeers = mutableSetOf<Long>()
+    private val recentInterestPrompts = mutableMapOf<Long, Long>()
+    private var interestJob: Job? = null
+
+    private val _incomingInterestPeerId = MutableStateFlow<Long?>(null)
+    val incomingInterestPeerId: StateFlow<Long?> = _incomingInterestPeerId
+
+    fun dismissIncomingInterest() {
+        _incomingInterestPeerId.value = null
+    }
 
     val user: StateFlow<User?> = dao.observeUser()
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -282,18 +294,31 @@ class HailoViewModel(
 
     private fun startScannerLocked() {
         val secret = activeEventSecret()
-        val packet = BlePacket(eventHash.value, myId, mySkillMask, Random.nextInt())
+        val packet = BlePacket(eventHash.value, myId, mySkillMask and BlePacket.SKILL_BITS_MASK, Random.nextInt())
         scanner.start(packet, secret) { hit ->
             val minRssi = _rssiMin.value
             val valid = hit.rssi >= minRssi && hit.packet.eventHash == eventHash.value
             if (valid) {
                 val peerId = hit.packet.userShortId
                 if (peerId in connectedPeerIds.value) return@start
+                val peerSkills = hit.packet.pureSkillMask
+                val peerInterestedInMe = hit.packet.isInterestedIn(myId)
                 viewModelScope.launch {
-                    savePeer(peerId, hit.packet.skillMask, hit.rssi, hit.timestampMs)
-                    val overlap = hit.packet.skillMask and _lookingForMask.value
+                    savePeer(peerId, peerSkills, hit.rssi, hit.timestampMs)
+                    val overlap = peerSkills and _lookingForMask.value
                     if (overlap != 0 && notifiedPeers.add(peerId)) {
                         notifier.notifyMatch(peerId, Skills.names(overlap))
+                    }
+                    if (peerInterestedInMe &&
+                        _screen.value != Screen.Handshake &&
+                        exchangeState.value == ExchangeState.Idle
+                    ) {
+                        val lastPrompt = recentInterestPrompts[peerId] ?: 0L
+                        if (hit.timestampMs - lastPrompt >= INCOMING_INTEREST_COOLDOWN_MS) {
+                            recentInterestPrompts[peerId] = hit.timestampMs
+                            _incomingInterestPeerId.value = peerId
+                            notifier.notifyIncomingInterest(peerId)
+                        }
                     }
                 }
             } else {
@@ -368,6 +393,10 @@ class HailoViewModel(
     }
 
     fun stop() {
+        interestJob?.cancel()
+        interestJob = null
+        _incomingInterestPeerId.value = null
+        recentInterestPrompts.clear()
         scanner.stop()
         exchanger.stop()
         nfcExchanger.stop()
@@ -376,18 +405,30 @@ class HailoViewModel(
         _running.value = false
     }
 
-    fun markInterested(id: Long) = viewModelScope.launch {
-        _demoExchange.value = null
+    fun markInterested(id: Long, broadcastBurst: Boolean = true) {
+        interestJob?.cancel()
+        _incomingInterestPeerId.value = null
         nfcExchanger.stop()
         lastTargetPeerId = id
-        dao.markInterested(id)
-        if (_running.value) {
-            scanner.setScanPaused(true)
-        } else {
-            wireExchanger()
-        }
-        exchanger.connectTo(id)
         _screen.value = Screen.Handshake
+        interestJob = viewModelScope.launch {
+            dao.markInterested(id)
+            if (!_running.value) {
+                wireExchanger()
+            }
+            if (broadcastBurst && _running.value) {
+                // Show Waiting state immediately while sending a 2s encrypted BLE interest beacon to alert the peer.
+                _demoExchange.value = ExchangeState.Waiting(id)
+                scanner.sendInterestBurst(id, INTEREST_BURST_MS)
+                _demoExchange.value = null
+            } else if (_running.value) {
+                _demoExchange.value = null
+                scanner.setScanPaused(true)
+            } else {
+                _demoExchange.value = null
+            }
+            exchanger.connectTo(id)
+        }
     }
 
     fun acceptMatch() {
@@ -471,5 +512,7 @@ class HailoViewModel(
     private companion object {
         const val DEFAULT_RSSI_MIN = -80
         const val DEFAULT_EVENT_SECRET = "CICS-2026"
+        const val INTEREST_BURST_MS = 2_000L
+        const val INCOMING_INTEREST_COOLDOWN_MS = 20_000L
     }
 }

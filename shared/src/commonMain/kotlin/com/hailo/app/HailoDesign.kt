@@ -1603,6 +1603,7 @@ internal fun EventDetailsSheet(
 @Composable
 internal fun IncomingInterestDialog(
     peerId: Long,
+    isDemoPreview: Boolean = false,
     onInterestedToo: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1615,7 +1616,7 @@ internal fun IncomingInterestDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 HailoStatusPill(
-                    text = "Demo preview · local",
+                    text = if (isDemoPreview) "Demo preview · local" else "Nearby · 30s window",
                     containerColor = HailoColors.VerifiedContainer,
                     contentColor = HailoColors.ActiveConnection,
                     borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
@@ -1625,6 +1626,12 @@ internal fun IncomingInterestDialog(
                     style = MaterialTheme.typography.titleLarge,
                 )
             }
+        },
+        text = {
+            Text(
+                text = "Tap Interested too to preview each other's name and role before sharing full cards.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         },
         confirmButton = {
             Button(

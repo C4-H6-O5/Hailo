@@ -160,10 +160,11 @@ fun App(
     val lookingForMask by vm.lookingForMask.collectAsState()
     val rssiMin by vm.rssiMin.collectAsState()
     val sessionState by vm.sessionState.collectAsState()
+    val liveIncomingInterestPeerId by vm.incomingInterestPeerId.collectAsState()
 
     var demoSheetOpen by rememberSaveable { mutableStateOf(false) }
     var eventSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var incomingInterestPeerId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var demoIncomingInterestPeerId by rememberSaveable { mutableStateOf<Long?>(null) }
     var previewExchange by remember { mutableStateOf<ExchangeState?>(null) }
     var previewLogin by rememberSaveable { mutableStateOf(false) }
     var myCardStyleName by rememberSaveable { mutableStateOf(CardStyle.Black.name) }
@@ -466,14 +467,27 @@ fun App(
                 )
             }
 
-            incomingInterestPeerId?.let { peerId ->
+            val promptPeerId = liveIncomingInterestPeerId ?: demoIncomingInterestPeerId
+            val isDemoPrompt = liveIncomingInterestPeerId == null && demoIncomingInterestPeerId != null
+            promptPeerId?.let { peerId ->
                 IncomingInterestDialog(
                     peerId = peerId,
+                    isDemoPreview = isDemoPrompt,
                     onInterestedToo = {
-                        incomingInterestPeerId = null
-                        vm.markInterested(peerId)
+                        if (isDemoPrompt) {
+                            demoIncomingInterestPeerId = null
+                            vm.markInterested(peerId)
+                        } else {
+                            vm.markInterested(peerId, broadcastBurst = false)
+                        }
                     },
-                    onDismiss = { incomingInterestPeerId = null },
+                    onDismiss = {
+                        if (isDemoPrompt) {
+                            demoIncomingInterestPeerId = null
+                        } else {
+                            vm.dismissIncomingInterest()
+                        }
+                    },
                 )
             }
 
@@ -517,7 +531,7 @@ fun App(
                         } else {
                             vm.go(Screen.Nearby)
                         }
-                        incomingInterestPeerId = peers.firstOrNull()?.userShortId ?: 1234L
+                        demoIncomingInterestPeerId = peers.firstOrNull()?.userShortId ?: 1234L
                     },
                     onClearPeers = {
                         vm.clearPeers()

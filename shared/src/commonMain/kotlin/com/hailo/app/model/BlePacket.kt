@@ -6,6 +6,10 @@ data class BlePacket(
     val skillMask: Int,
     val nonce: Int,
 ) {
+    val pureSkillMask: Int get() = skillMask and SKILL_BITS_MASK
+    val interestTag: Int get() = (skillMask ushr 16) and 0xFFFF
+    fun isInterestedIn(myId: Long): Boolean = interestTag != 0 && interestTag == interestTagFor(myId)
+
     fun toBytes(): ByteArray {
         val out = ByteArray(SIZE)
         out.putInt(0, eventHash)
@@ -17,6 +21,17 @@ data class BlePacket(
 
     companion object {
         const val SIZE = 20
+        const val SKILL_BITS_MASK = 0x0000FFFF
+
+        fun interestTagFor(peerId: Long): Int {
+            val h = (peerId xor (peerId ushr 32)).toInt() and 0xFFFF
+            return if (h == 0) 1 else h
+        }
+
+        fun packSkillAndInterest(skillMask: Int, targetPeerId: Long?): Int {
+            val tag = targetPeerId?.let(::interestTagFor) ?: 0
+            return (skillMask and SKILL_BITS_MASK) or (tag shl 16)
+        }
 
         fun fromBytes(b: ByteArray): BlePacket? {
             if (b.size < SIZE) return null

@@ -33,6 +33,7 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
     private var activeMyPacket: BlePacket? = null
     private var rotationJob: Job? = null
     @Volatile private var scanPaused = false
+    @Volatile private var burstingInterest = false
 
     private val _status = MutableStateFlow(BleStatus())
     override val status: StateFlow<BleStatus> = _status
@@ -105,10 +106,9 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             }
         }
 
-        // No hardware filter: some chips handle empty-payload filters badly.
-        // We filter by manufacturer ID and verify Encrypt-then-MAC in the callback.
+        // Low-latency scan catches short encrypted interest bursts within ~200ms while discovery is active.
         val scanSettings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
         activeScanSettings = scanSettings
         scanCallback = object : ScanCallback() {
@@ -145,7 +145,9 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
         scanPaused = paused
         if (paused) {
             runCatching { scanner.stopScan(cb) }
-            runCatching { advertiser?.stopAdvertising(advertiseCallback) }
+            if (!burstingInterest) {
+                runCatching { advertiser?.stopAdvertising(advertiseCallback) }
+            }
             _status.update { it.copy(advertising = "paused", scanning = "paused (handshake)") }
             Log.d(TAG, "BLE scan+advertise paused for Nearby handshake")
         } else if (adapter.isEnabled) {
@@ -160,6 +162,38 @@ class AndroidProximityScanner(context: Context) : ProximityScanner {
             activeScanSettings?.let { runCatching { scanner.startScan(null, it, cb) } }
             _status.update { it.copy(scanning = "ok") }
             Log.d(TAG, "BLE scan+advertise resumed")
+        }
+    }
+
+    override suspend fun sendInterestBurst(targetPeerId: Long, durationMs: Long) {
+        val btAdapter = adapter ?: return
+        val advertiser = btAdapter.bluetoothLeAdvertiser ?: return
+        val key = activeEventKey ?: return
+        val pkt = activeMyPacket ?: return
+        if (!btAdapter.isEnabled) return
+
+        // Pause BLE scanning first so radio focuses on broadcasting the encrypted interest tag.
+        burstingInterest = true
+        scanPaused = true
+        scanCallback?.let { cb -> runCatching { btAdapter.bluetoothLeScanner?.stopScan(cb) } }
+        runCatching { advertiser.stopAdvertising(advertiseCallback) }
+
+        val taggedPacket = pkt.copy(
+            skillMask = BlePacket.packSkillAndInterest(pkt.pureSkillMask, targetPeerId),
+        )
+        val burstSettings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(false)
+            .build()
+        val burstData = buildAdvertiseData(key, taggedPacket)
+        try {
+            runCatching { advertiser.startAdvertising(burstSettings, burstData, advertiseCallback) }
+            Log.d(TAG, "Encrypted BLE interest burst -> #${targetPeerId.toString().takeLast(4)} (${durationMs}ms)")
+            delay(durationMs)
+        } finally {
+            runCatching { advertiser.stopAdvertising(advertiseCallback) }
+            burstingInterest = false
         }
     }
 
