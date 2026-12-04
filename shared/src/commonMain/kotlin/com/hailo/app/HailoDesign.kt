@@ -178,8 +178,9 @@ internal object HailoRadii {
     val Pill = 999.dp
 }
 
-// Compact landscape business-card ratio (~332x162 dp on a 360 dp phone).
+// Compact landscape ratio for list/sheet cards; ISO credit/business card ratio (1.586f) for profile & event cards.
 private const val CARD_LANDSCAPE_RATIO = 2.05f
+internal const val CARD_FULL_RATIO = 1.586f
 private const val MARK_ASPECT_RATIO = 364f / 512f
 
 private val ICON_STROKE = 1.6.dp
@@ -1360,7 +1361,6 @@ private fun DiagnosticRow(label: String, value: String) {
 @Composable
 internal fun EventDetailsSheet(
     eventName: String,
-    eventCode: String,
     eventDate: String,
     running: Boolean,
     peerCount: Int,
@@ -1390,12 +1390,6 @@ internal fun EventDetailsSheet(
                     text = eventName,
                     style = MaterialTheme.typography.headlineMedium,
                     fontFamily = displayFont,
-                )
-                Text(
-                    text = eventCode.uppercase(),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = displayFont,
-                    color = HailoColors.ActiveConnection,
                 )
             }
 
@@ -1587,13 +1581,14 @@ internal fun Badge(
     style: CardStyle = CardStyle.Black,
     showBrandHeader: Boolean = true,
     showInitials: Boolean = false,
+    aspectRatio: Float = CARD_LANDSCAPE_RATIO,
 ) {
     val shape = RoundedCornerShape(HailoRadii.Card)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(CARD_LANDSCAPE_RATIO)
+            .aspectRatio(aspectRatio)
             .clip(shape)
             .background(cardGradient(style))
             .border(1.dp, style.border, shape),
@@ -1665,8 +1660,15 @@ internal fun Badge(
                     )
                 }
                 if (skills.isNotEmpty()) {
+                    val shown = skills.take(3)
+                    val extra = skills.size - shown.size
+                    val skillsText = if (extra > 0) {
+                        "${shown.joinToString(" · ")} · +$extra"
+                    } else {
+                        shown.joinToString(" · ")
+                    }
                     Text(
-                        text = skills.joinToString(" · "),
+                        text = skillsText,
                         style = MaterialTheme.typography.labelMedium,
                         color = style.subInk.copy(alpha = 0.88f),
                         maxLines = 1,
@@ -1679,47 +1681,50 @@ internal fun Badge(
 }
 
 @Composable
-internal fun EventInvitationCard(code: String) {
+internal fun EventInvitationCard(
+    code: String,
+    style: CardStyle = CardStyle.Black,
+) {
     val cleanCode = code.trim().ifBlank { "CICS-2026" }
     val isDefaultEvent = cleanCode.equals("CICS-2026", ignoreCase = true)
-    val style = CardStyle.Black
     val shape = RoundedCornerShape(HailoRadii.Card)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(CARD_LANDSCAPE_RATIO)
+            .aspectRatio(CARD_FULL_RATIO)
             .clip(shape)
             .background(cardGradient(style))
             .border(1.dp, style.border, shape),
     ) {
         val markHeight = maxHeight * 0.72f
         val markWidth = markHeight * MARK_ASPECT_RATIO
+        val visibleMarkEndPadding = markWidth * 0.56f + 16.dp
 
+        // Left half of the Hailo mark reaching toward the right edge (matches Badge).
         HailoMarkLogo(
-            style = CardStyle.Black,
+            style = style,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .height(markHeight)
-                .offset(x = markWidth * 0.14f),
+                .offset(x = markWidth * 0.49f),
         )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = visibleMarkEndPadding),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            HailoWordmarkLogo(
-                darkInk = false,
-                modifier = Modifier.height(15.dp),
+            Image(
+                painter = painterResource(style.wordmarkResource()),
+                contentDescription = "HaiLO",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.height(16.dp),
             )
 
             val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
-            Column(
-                modifier = Modifier.padding(end = markWidth * 0.92f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (isDefaultEvent) {
                     Text(
                         text = "CICS",
@@ -1735,42 +1740,21 @@ internal fun EventInvitationCard(code: String) {
                     )
                 } else {
                     Text(
-                        text = cleanCode.uppercase(),
+                        text = "Offline event",
                         style = MaterialTheme.typography.headlineMedium,
                         fontFamily = displayFont,
                         color = style.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "Offline event room",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = style.subInk,
-                    )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.20f))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (isDefaultEvent) "NOV 25, 2026" else cleanCode.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = if (isDefaultEvent) MaterialTheme.typography.labelSmall.fontFamily else displayFont,
-                        color = style.subInk,
-                    )
-                    Text(
-                        text = if (isDefaultEvent) "CICS-2026" else "EVENT INVITATION",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = if (isDefaultEvent) displayFont else MaterialTheme.typography.labelSmall.fontFamily,
-                        color = style.subInk,
-                    )
-                }
-            }
+            Text(
+                text = if (isDefaultEvent) "NOV 25, 2026" else "EVENT INVITATION",
+                style = MaterialTheme.typography.labelSmall,
+                color = style.subInk,
+            )
         }
     }
 }
