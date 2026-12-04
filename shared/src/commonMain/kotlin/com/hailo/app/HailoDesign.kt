@@ -1402,6 +1402,7 @@ private fun DiagnosticRow(label: String, value: String) {
 internal fun EventDetailsSheet(
     eventName: String,
     eventDate: String,
+    eventDescription: String? = null,
     running: Boolean,
     peerCount: Int,
     organizerShareCode: String? = null,
@@ -1450,6 +1451,20 @@ internal fun EventDetailsSheet(
                     DiagnosticRow("Date", eventDate)
                     DiagnosticRow("Discovery", if (running) "Finding connections…" else "Discovery paused")
                     DiagnosticRow("Nearby", "$peerCount nearby")
+                    if (!eventDescription.isNullOrBlank()) {
+                        HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.4f))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Description",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                text = eventDescription,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = HailoColors.PrimaryText,
+                            )
+                        }
+                    }
                     if (!organizerShareCode.isNullOrBlank()) {
                         HorizontalDivider(color = HailoColors.Outline.copy(alpha = 0.4f))
                         Row(

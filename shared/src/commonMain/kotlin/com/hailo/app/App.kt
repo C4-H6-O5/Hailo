@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +14,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,10 +24,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,6 +42,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,14 +81,43 @@ private fun displayNameFromEmail(email: String): String {
 }
 
 private const val DEFAULT_EVENT_CODE = "CICS-2026"
-private const val EVENT_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+private const val EVENT_CODE_LENGTH = 6
+private const val MAX_EVENT_DESCRIPTION_CHARS = 120
+// Excludes confusing characters: 0/O, 1/I/L (31 chars -> 31^6 = 887,503,681 combinations).
+private const val EVENT_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+private val EXCLUDED_CODE_CHARS = setOf('0', 'O', '1', 'I', 'L')
 
 // HailoViewModel.joinEvent hashes code directly (case- and space-sensitive); normalize at UI entry points.
 private fun normalizeEventCode(raw: String): String =
     raw.trim().uppercase().replace(" ", "")
 
-private fun generateEventCode(): String = buildString(6) {
-    repeat(6) { append(EVENT_CODE_ALPHABET[Random.nextInt(EVENT_CODE_ALPHABET.length)]) }
+private fun validateJoinCode(code: String): String? = when {
+    code.any { it in EXCLUDED_CODE_CHARS } -> "Invalid code: 0, O, 1, I, and L are not used."
+    code.any { it !in EVENT_CODE_ALPHABET } -> "Use $EVENT_CODE_LENGTH letters or numbers only."
+    code.length < EVENT_CODE_LENGTH -> "Enter all $EVENT_CODE_LENGTH characters."
+    code.length > EVENT_CODE_LENGTH -> "Event codes are $EVENT_CODE_LENGTH characters."
+    else -> null
+}
+
+private fun generateUniqueEventCode(
+    avoidCodes: Set<String> = emptySet(),
+    avoidHashes: Set<Int> = emptySet(),
+): String {
+    repeat(64) {
+        val candidate = buildString(EVENT_CODE_LENGTH) {
+            repeat(EVENT_CODE_LENGTH) {
+                append(EVENT_CODE_ALPHABET[Random.nextInt(EVENT_CODE_ALPHABET.length)])
+            }
+        }
+        if (candidate !in avoidCodes && candidate.hashCode() !in avoidHashes) {
+            return candidate
+        }
+    }
+    return buildString(EVENT_CODE_LENGTH) {
+        repeat(EVENT_CODE_LENGTH) {
+            append(EVENT_CODE_ALPHABET[Random.nextInt(EVENT_CODE_ALPHABET.length)])
+        }
+    }
 }
 
 private fun eventDisplayName(code: String): String {
@@ -98,6 +137,7 @@ fun App(
     val screen by vm.screen.collectAsState()
     val user by vm.user.collectAsState()
     val peers by vm.peers.collectAsState()
+    val logs by vm.logs.collectAsState()
     val running by vm.running.collectAsState()
     val bleStatus by vm.bleStatus.collectAsState()
     val rejected by vm.rejected.collectAsState()
@@ -114,13 +154,34 @@ fun App(
 
     // UI-only direct-to-Nearby + two-state Nearby (before joining / active event) without editing HailoViewModel.
     var currentEventCode by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
+    var knownCodesCsv by rememberSaveable { mutableStateOf(DEFAULT_EVENT_CODE) }
     var customEventName by rememberSaveable { mutableStateOf("") }
     var customEventDate by rememberSaveable { mutableStateOf("") }
+    var customEventDescription by rememberSaveable { mutableStateOf("") }
     var createdEventByMe by rememberSaveable { mutableStateOf(false) }
     var eventFlowStartModeName by rememberSaveable { mutableStateOf(EventFlowMode.Choice.name) }
     var hasJoinedEvent by rememberSaveable { mutableStateOf(false) }
     var manualEventJoin by rememberSaveable { mutableStateOf(false) }
     var pendingSimulatePeer by remember { mutableStateOf(false) }
+
+    val knownEventCodes = remember(knownCodesCsv, currentEventCode) {
+        buildSet {
+            knownCodesCsv.split(',').filter { it.isNotBlank() }.forEach { add(it) }
+            if (currentEventCode.isNotBlank()) add(currentEventCode)
+        }
+    }
+    val knownEventHashes = remember(knownEventCodes, logs) {
+        buildSet {
+            knownEventCodes.forEach { add(it.hashCode()) }
+            logs.forEach { add(it.eventHash) }
+        }
+    }
+    val rememberKnownCode: (String) -> Unit = { code ->
+        val clean = normalizeEventCode(code)
+        if (clean.isNotEmpty() && clean !in knownEventCodes) {
+            knownCodesCsv = if (knownCodesCsv.isBlank()) clean else "$knownCodesCsv,$clean"
+        }
+    }
 
     val activeEventName = customEventName.ifBlank { eventDisplayName(currentEventCode) }
     val activeEventDate = customEventDate.ifBlank {
@@ -135,6 +196,7 @@ fun App(
     val joinEvent: (String) -> Unit = { rawCode ->
         val clean = normalizeEventCode(rawCode).ifBlank { DEFAULT_EVENT_CODE }
         currentEventCode = clean
+        rememberKnownCode(clean)
         hasJoinedEvent = true
         manualEventJoin = false
         vm.joinEvent(clean)
@@ -143,19 +205,22 @@ fun App(
     val joinExistingEvent: (String) -> Unit = { rawCode ->
         customEventName = ""
         customEventDate = ""
+        customEventDescription = ""
         createdEventByMe = false
         joinEvent(rawCode)
     }
 
-    val completeCreatedEvent: (String, String, String, Boolean) -> Unit = { rawCode, name, date, startDiscovery ->
-        customEventName = name.trim()
-        customEventDate = date.trim()
-        createdEventByMe = true
-        joinEvent(rawCode)
-        if (startDiscovery) {
-            ensurePermissions { vm.start() }
+    val completeCreatedEvent: (String, String, String, String, Boolean) -> Unit =
+        { rawCode, name, date, description, startDiscovery ->
+            customEventName = name.trim()
+            customEventDate = date.trim()
+            customEventDescription = description.trim().take(MAX_EVENT_DESCRIPTION_CHARS)
+            createdEventByMe = true
+            joinEvent(rawCode)
+            if (startDiscovery) {
+                ensurePermissions { vm.start() }
+            }
         }
-    }
 
     val openEventFlow: (EventFlowMode) -> Unit = { mode ->
         eventFlowStartModeName = mode.name
@@ -294,7 +359,9 @@ fun App(
                                     ?: EventFlowMode.Choice
                                 EventJoinScreen(
                                     initialMode = startMode,
-                                    initialCode = currentEventCode,
+                                    knownCodes = knownEventCodes,
+                                    knownHashes = knownEventHashes,
+                                    onCodeGenerated = rememberKnownCode,
                                     cardStyle = myCardStyle,
                                     onCardStyleChange = { myCardStyleName = it.name },
                                     onJoinEvent = joinExistingEvent,
@@ -349,6 +416,7 @@ fun App(
                 EventDetailsSheet(
                     eventName = activeEventName,
                     eventDate = activeEventDate,
+                    eventDescription = customEventDescription.ifBlank { null },
                     running = running,
                     peerCount = peers.size,
                     organizerShareCode = if (createdEventByMe) currentEventCode else null,
@@ -363,6 +431,7 @@ fun App(
                         vm.clearPeers()
                         customEventName = ""
                         customEventDate = ""
+                        customEventDescription = ""
                         createdEventByMe = false
                         currentEventCode = DEFAULT_EVENT_CODE
                         hasJoinedEvent = false
@@ -918,13 +987,11 @@ private fun EventEntryChoices(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Column(
+                    Text(
+                        text = "Join an event",
+                        style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text("Join an event", style = MaterialTheme.typography.titleMedium)
-                        Text("Enter a code from the host.", style = MaterialTheme.typography.bodySmall)
-                    }
+                    )
                 }
                 HailoPrimaryButton(onClick = onSelectJoin) {
                     ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
@@ -962,13 +1029,11 @@ private fun EventEntryChoices(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Column(
+                    Text(
+                        text = "Create an event",
+                        style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text("Create an event", style = MaterialTheme.typography.titleMedium)
-                        Text("Generate a room code to share.", style = MaterialTheme.typography.bodySmall)
-                    }
+                    )
                 }
                 Button(
                     onClick = onSelectCreate,
@@ -990,27 +1055,123 @@ private fun EventEntryChoices(
 }
 
 @Composable
+private fun SixCharCodeInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    hasError: Boolean,
+    onDone: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val errorColor = MaterialTheme.colorScheme.error
+
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        cursorBrush = SolidColor(Color.Transparent),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused },
+        decorationBox = { innerTextField ->
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.size(1.dp).alpha(0f)) {
+                    innerTextField()
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (index in 0 until EVENT_CODE_LENGTH) {
+                        val ch = value.getOrNull(index)
+                        val isBadChar = ch != null && ch in EXCLUDED_CODE_CHARS
+                        val isActiveBox = focused && index == value.length.coerceAtMost(EVENT_CODE_LENGTH - 1)
+                        val borderColor = when {
+                            isBadChar || (hasError && value.length == EVENT_CODE_LENGTH) -> errorColor
+                            hasError && isActiveBox -> errorColor
+                            isActiveBox -> HailoColors.PrimaryAction
+                            ch != null -> HailoColors.PrimaryAction.copy(alpha = 0.55f)
+                            else -> HailoColors.Outline
+                        }
+                        val borderWidth = if (isActiveBox || isBadChar) 2.dp else 1.dp
+                        val boxShape = RoundedCornerShape(HailoRadii.Field)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .clip(boxShape)
+                                .background(HailoColors.Surface)
+                                .border(borderWidth, borderColor, boxShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = ch?.toString() ?: "",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isBadChar) errorColor else HailoColors.PrimaryText,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
 private fun EventJoinScreen(
     initialMode: EventFlowMode = EventFlowMode.Choice,
-    initialCode: String = DEFAULT_EVENT_CODE,
+    knownCodes: Set<String> = emptySet(),
+    knownHashes: Set<Int> = emptySet(),
+    onCodeGenerated: (String) -> Unit = {},
     cardStyle: CardStyle = CardStyle.Black,
     onCardStyleChange: (CardStyle) -> Unit = {},
     onJoinEvent: (String) -> Unit,
-    onCreateEventComplete: (code: String, name: String, date: String, startDiscovery: Boolean) -> Unit,
+    onCreateEventComplete: (
+        code: String,
+        name: String,
+        date: String,
+        description: String,
+        startDiscovery: Boolean,
+    ) -> Unit,
     onBackToNearby: () -> Unit,
 ) {
     var modeName by rememberSaveable(initialMode) { mutableStateOf(initialMode.name) }
     val mode = EventFlowMode.entries.firstOrNull { it.name == modeName } ?: EventFlowMode.Choice
 
-    var joinCode by rememberSaveable(initialCode) { mutableStateOf(initialCode) }
+    var joinCode by rememberSaveable { mutableStateOf("") }
+    var joinError by rememberSaveable { mutableStateOf<String?>(null) }
     var createdName by rememberSaveable { mutableStateOf("") }
     var createdDate by rememberSaveable { mutableStateOf("") }
-    var generatedCode by rememberSaveable { mutableStateOf(generateEventCode()) }
+    var createdDescription by rememberSaveable { mutableStateOf("") }
+    var generatedCode by rememberSaveable {
+        mutableStateOf(generateUniqueEventCode(knownCodes, knownHashes))
+    }
     var copied by remember(generatedCode) { mutableStateOf(false) }
 
     val clipboard = LocalClipboardManager.current
     val fieldShape = RoundedCornerShape(HailoRadii.Field)
     val fieldColors = hailoTextFieldColors()
+
+    val submitJoin: () -> Unit = {
+        val normalized = normalizeEventCode(joinCode)
+        val validationError = validateJoinCode(normalized)
+        if (validationError != null) {
+            joinError = validationError
+        } else {
+            joinError = null
+            onJoinEvent(normalized)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1028,7 +1189,10 @@ private fun EventJoinScreen(
                     style = MaterialTheme.typography.headlineLarge,
                 )
                 EventEntryChoices(
-                    onSelectJoin = { modeName = EventFlowMode.Join.name },
+                    onSelectJoin = {
+                        joinError = null
+                        modeName = EventFlowMode.Join.name
+                    },
                     onSelectCreate = { modeName = EventFlowMode.Create.name },
                 )
                 HailoSecondaryButton(onClick = onBackToNearby) {
@@ -1039,40 +1203,50 @@ private fun EventJoinScreen(
             }
 
             EventFlowMode.Join -> {
-                ScreenEyebrow(label = "JOIN AN EVENT")
                 Text(
                     text = "Join an event",
                     style = MaterialTheme.typography.headlineLarge,
                 )
 
-                EventInvitationCard(code = joinCode, style = cardStyle)
-
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Event code",
+                        text = "6-character event code",
                         style = MaterialTheme.typography.labelLarge,
                         color = HailoColors.SupportingText,
                     )
-                    OutlinedTextField(
+                    SixCharCodeInput(
                         value = joinCode,
-                        onValueChange = { joinCode = it },
-                        singleLine = true,
-                        placeholder = { Text("CICS-2026", color = HailoColors.Outline) },
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.sp,
-                        ),
-                        shape = fieldShape,
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth(),
+                        onValueChange = { raw ->
+                            val stripped = raw.replace(" ", "").uppercase()
+                            val hadSymbols = stripped.any { !it.isLetterOrDigit() }
+                            val alnum = stripped.filter { it.isLetterOrDigit() }
+                            val tooLong = alnum.length > EVENT_CODE_LENGTH
+                            val next = alnum.take(EVENT_CODE_LENGTH)
+                            joinCode = next
+                            joinError = when {
+                                next.any { it in EXCLUDED_CODE_CHARS } ->
+                                    "Invalid code: 0, O, 1, I, and L are not used."
+                                hadSymbols -> "Use 6 letters or numbers only."
+                                tooLong -> "Event codes are $EVENT_CODE_LENGTH characters."
+                                else -> null
+                            }
+                        },
+                        hasError = joinError != null,
+                        onDone = submitJoin,
                     )
+                    if (joinError != null) {
+                        Text(
+                            text = joinError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                 }
 
                 HailoPrimaryButton(
-                    enabled = normalizeEventCode(joinCode).isNotEmpty(),
-                    onClick = { onJoinEvent(normalizeEventCode(joinCode)) },
+                    enabled = joinCode.length == EVENT_CODE_LENGTH,
+                    onClick = submitJoin,
                 ) {
                     ArrowRightIcon(
                         color = LocalContentColor.current,
@@ -1101,16 +1275,6 @@ private fun EventJoinScreen(
                         text = if (initialMode == EventFlowMode.Choice) "Back" else "Back to Nearby",
                         style = MaterialTheme.typography.labelLarge,
                     )
-                }
-
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = { modeName = EventFlowMode.Create.name }) {
-                        Text(
-                            text = "Create an event",
-                            color = HailoColors.ActiveConnection,
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
                 }
             }
 
@@ -1145,6 +1309,30 @@ private fun EventJoinScreen(
                     label = { Text("Event date") },
                     placeholder = { Text("Nov 25, 2026", color = HailoColors.Outline) },
                     singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = createdDescription,
+                    onValueChange = { createdDescription = it.take(MAX_EVENT_DESCRIPTION_CHARS) },
+                    label = { Text("Event description (optional)") },
+                    placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+                    minLines = 2,
+                    maxLines = 3,
+                    supportingText = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Text(
+                                text = "${createdDescription.length}/$MAX_EVENT_DESCRIPTION_CHARS",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.SupportingText,
+                            )
+                        }
+                    },
                     shape = fieldShape,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -1197,7 +1385,12 @@ private fun EventJoinScreen(
                             contentColor = HailoColors.ActiveConnection,
                             borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
                             onClick = {
-                                generatedCode = generateEventCode()
+                                val nextCode = generateUniqueEventCode(
+                                    avoidCodes = knownCodes + generatedCode,
+                                    avoidHashes = knownHashes + generatedCode.hashCode(),
+                                )
+                                generatedCode = nextCode
+                                onCodeGenerated(nextCode)
                                 copied = false
                             },
                         )
@@ -1207,6 +1400,7 @@ private fun EventJoinScreen(
                 Button(
                     enabled = createdName.isNotBlank(),
                     onClick = {
+                        onCodeGenerated(generatedCode)
                         copied = false
                         modeName = EventFlowMode.Created.name
                     },
@@ -1257,6 +1451,31 @@ private fun EventJoinScreen(
                     eventDate = createdDate,
                 )
 
+                if (createdDescription.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(HailoRadii.Field),
+                        color = HailoColors.Surface,
+                        border = BorderStroke(1.dp, HailoColors.Outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "DESCRIPTION",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HailoColors.SupportingText,
+                            )
+                            Text(
+                                text = createdDescription.trim(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = HailoColors.PrimaryText,
+                            )
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(HailoRadii.Card),
                     color = HailoColors.Surface,
@@ -1291,10 +1510,6 @@ private fun EventJoinScreen(
                                 ),
                                 maxLines = 1,
                             )
-                            Text(
-                                text = "Share code with attendees.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
                             HailoStatusPill(
                                 text = if (copied) "Copied" else "Copy code",
                                 containerColor = HailoColors.VerifiedContainer,
@@ -1318,7 +1533,13 @@ private fun EventJoinScreen(
 
                 HailoPrimaryButton(
                     onClick = {
-                        onCreateEventComplete(generatedCode, createdName, createdDate, true)
+                        onCreateEventComplete(
+                            generatedCode,
+                            createdName,
+                            createdDate,
+                            createdDescription,
+                            true,
+                        )
                     },
                 ) {
                     RadarIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
@@ -1328,7 +1549,13 @@ private fun EventJoinScreen(
 
                 HailoSecondaryButton(
                     onClick = {
-                        onCreateEventComplete(generatedCode, createdName, createdDate, false)
+                        onCreateEventComplete(
+                            generatedCode,
+                            createdName,
+                            createdDate,
+                            createdDescription,
+                            false,
+                        )
                     },
                 ) {
                     ArrowRightIcon(color = LocalContentColor.current, modifier = Modifier.size(16.dp))
