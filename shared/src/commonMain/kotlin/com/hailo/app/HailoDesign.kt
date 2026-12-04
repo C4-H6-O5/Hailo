@@ -1615,12 +1615,14 @@ internal fun IncomingInterestDialog(
         textContentColor = HailoColors.SupportingText,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                HailoStatusPill(
-                    text = if (isDemoPreview) "Demo preview · local" else "Nearby · 30s window",
-                    containerColor = HailoColors.VerifiedContainer,
-                    contentColor = HailoColors.ActiveConnection,
-                    borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
-                )
+                if (isDemoPreview) {
+                    HailoStatusPill(
+                        text = "Demo preview · local",
+                        containerColor = HailoColors.VerifiedContainer,
+                        contentColor = HailoColors.ActiveConnection,
+                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
+                    )
+                }
                 Text(
                     text = "#$shortId is interested in you",
                     style = MaterialTheme.typography.titleLarge,
@@ -1629,7 +1631,7 @@ internal fun IncomingInterestDialog(
         },
         text = {
             Text(
-                text = "Tap Interested too to preview each other's name and role before sharing full cards.",
+                text = "Tap Interested too to preview each other's card.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

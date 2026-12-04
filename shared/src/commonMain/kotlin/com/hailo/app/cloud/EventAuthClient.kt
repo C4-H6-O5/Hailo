@@ -12,6 +12,10 @@ data class VerifiedEvent(
 
 interface EventAuthClient {
     suspend fun resolveEvent(rawCode: String): VerifiedEvent
+    suspend fun createEvent(rawCode: String, rawName: String): VerifiedEvent {
+        val base = offlineVerifiedEvent(rawCode)
+        return base.copy(name = rawName.trim().ifBlank { base.name })
+    }
 }
 
 fun offlineVerifiedEvent(rawCode: String): VerifiedEvent {

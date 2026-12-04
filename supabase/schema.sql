@@ -23,13 +23,33 @@ create table if not exists public.connection_logs (
 alter table public.events enable row level security;
 alter table public.connection_logs enable row level security;
 
--- Attendees can verify event codes (read-only).
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on public.events to anon, authenticated;
+grant select, insert, update on public.connection_logs to anon, authenticated;
+grant usage, select on all sequences in schema public to anon, authenticated;
+
+-- Attendees can verify event codes and organizers can register created events.
 drop policy if exists "events_read_anon" on public.events;
 create policy "events_read_anon"
     on public.events
     for select
     to anon, authenticated
     using (true);
+
+drop policy if exists "events_insert_anon" on public.events;
+create policy "events_insert_anon"
+    on public.events
+    for insert
+    to anon, authenticated
+    with check (true);
+
+drop policy if exists "events_update_anon" on public.events;
+create policy "events_update_anon"
+    on public.events
+    for update
+    to anon, authenticated
+    using (true)
+    with check (true);
 
 -- Opt-in clients can upsert their own anonymized connection logs.
 drop policy if exists "connection_logs_insert_anon" on public.connection_logs;

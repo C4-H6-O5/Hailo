@@ -91,8 +91,9 @@ private fun displayNameFromEmail(email: String): String {
 private const val DEFAULT_EVENT_CODE = "CICS-2026"
 private const val EVENT_CODE_LENGTH = 6
 private const val MAX_EVENT_DESCRIPTION_CHARS = 120
-// Full 36-char uppercase alphanumeric set (36^6 = 2,176,782,336 combinations); rendered with eventCodeTextStyle.
+// Accept all uppercase alphanumeric when joining existing codes; generate unambiguous chars (no 0/O/1/I/L).
 private const val EVENT_CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+private const val EVENT_CODE_GEN_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 // HailoViewModel.joinEvent hashes code directly (case- and space-sensitive); normalize at UI entry points.
 private fun normalizeEventCode(raw: String): String =
@@ -112,7 +113,7 @@ private fun generateUniqueEventCode(
     repeat(64) {
         val candidate = buildString(EVENT_CODE_LENGTH) {
             repeat(EVENT_CODE_LENGTH) {
-                append(EVENT_CODE_ALPHABET[Random.nextInt(EVENT_CODE_ALPHABET.length)])
+                append(EVENT_CODE_GEN_ALPHABET[Random.nextInt(EVENT_CODE_GEN_ALPHABET.length)])
             }
         }
         if (candidate !in avoidCodes && candidate.hashCode() !in avoidHashes) {
@@ -121,7 +122,7 @@ private fun generateUniqueEventCode(
     }
     return buildString(EVENT_CODE_LENGTH) {
         repeat(EVENT_CODE_LENGTH) {
-            append(EVENT_CODE_ALPHABET[Random.nextInt(EVENT_CODE_ALPHABET.length)])
+            append(EVENT_CODE_GEN_ALPHABET[Random.nextInt(EVENT_CODE_GEN_ALPHABET.length)])
         }
     }
 }
@@ -215,13 +216,13 @@ fun App(
         }
     }
 
-    fun joinEvent(rawCode: String, lookingMask: Int = lookingForMask) {
+    fun joinEvent(rawCode: String, lookingMask: Int = lookingForMask, customName: String? = null) {
         val clean = normalizeEventCode(rawCode).ifBlank { DEFAULT_EVENT_CODE }
         currentEventCode = clean
         rememberKnownCode(clean)
         hasJoinedEvent = true
         manualEventJoin = false
-        vm.joinEvent(clean, lookingMask)
+        vm.joinEvent(clean, lookingMask, customName)
     }
 
     val joinExistingEvent: (String, Int) -> Unit = { rawCode, lookingMask ->
@@ -234,11 +235,12 @@ fun App(
 
     val completeCreatedEvent: (String, String, String, String, Boolean) -> Unit =
         { rawCode, name, date, description, startDiscovery ->
-            customEventName = name.trim()
+            val trimmedName = name.trim()
+            customEventName = trimmedName
             customEventDate = date.trim()
             customEventDescription = description.trim().take(MAX_EVENT_DESCRIPTION_CHARS)
             createdEventByMe = true
-            joinEvent(rawCode)
+            joinEvent(rawCode, lookingForMask, customName = trimmedName)
             if (startDiscovery) {
                 ensurePermissions { vm.start() }
             }
@@ -265,7 +267,7 @@ fun App(
         if (screen == Screen.EventJoin && !manualEventJoin) {
             previewLogin = false
             if (hasJoinedEvent) {
-                joinEvent(currentEventCode, lookingForMask)
+                joinEvent(currentEventCode, lookingForMask, customName = customEventName.takeIf { it.isNotBlank() })
             } else {
                 vm.go(Screen.Nearby)
             }
@@ -391,6 +393,9 @@ fun App(
                                     cardStyle = myCardStyle,
                                     onCardStyleChange = { myCardStyleName = it.name },
                                     onJoinEvent = joinExistingEvent,
+                                    onRegisterCreatedEvent = { code, name ->
+                                        vm.registerCreatedEvent(code, name)
+                                    },
                                     onCreateEventComplete = completeCreatedEvent,
                                     onBackToNearby = {
                                         manualEventJoin = false
@@ -673,16 +678,10 @@ fun OnboardingScreen(
             ) {
                 ScreenEyebrow(label = "ACCOUNT ACCESS")
 
-                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
-                    Text(
-                        text = "Welcome back.",
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                    Text(
-                        text = "Sign in with your email and password.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                Text(
+                    text = "Welcome back.",
+                    style = MaterialTheme.typography.headlineLarge,
+                )
 
                 authNotice?.let { notice ->
                     HailoStatusPill(
@@ -697,7 +696,7 @@ fun OnboardingScreen(
                     value = email,
                     onValueChange = { email = it; vm.clearAuthMessages() },
                     label = { Text("Email") },
-                    placeholder = { Text("xxxxx@example.com", color = HailoColors.Outline) },
+                    placeholder = { Text("you@email.com", color = HailoColors.Outline) },
                     singleLine = true,
                     enabled = !authLoading,
                     shape = fieldShape,
@@ -801,22 +800,16 @@ fun OnboardingScreen(
             ) {
                 ScreenEyebrow(label = "ACCOUNT ACCESS")
 
-                Column(verticalArrangement = Arrangement.spacedBy(HailoSpacing.Xs)) {
-                    Text(
-                        text = "Create an account.",
-                        style = MaterialTheme.typography.headlineLarge,
-                    )
-                    Text(
-                        text = "Sign up with your email, then make your card.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                Text(
+                    text = "Create account",
+                    style = MaterialTheme.typography.headlineLarge,
+                )
 
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it; vm.clearAuthMessages() },
                     label = { Text("Email") },
-                    placeholder = { Text("xxxxx@example.com", color = HailoColors.Outline) },
+                    placeholder = { Text("you@email.com", color = HailoColors.Outline) },
                     singleLine = true,
                     enabled = !authLoading,
                     shape = fieldShape,
@@ -944,7 +937,7 @@ fun OnboardingScreen(
         }
 
         Badge(
-            name = name.trim().ifBlank { "xxxxx" },
+            name = name.trim().ifBlank { "Your name" },
             role = role.trim().ifBlank { "Course or Affiliation" },
             skills = Skills.names(selectableMask),
             style = cardStyle,
@@ -953,63 +946,11 @@ fun OnboardingScreen(
             aspectRatio = CARD_FULL_RATIO,
         )
 
-        // Tiered-visibility preview: shows exactly what nearby phones receive over BLE before a mutual handshake.
-        Surface(
-            shape = RoundedCornerShape(HailoRadii.Card),
-            color = HailoColors.Surface,
-            border = BorderStroke(1.dp, HailoColors.Outline),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(HailoSpacing.Md),
-                verticalArrangement = Arrangement.spacedBy(HailoSpacing.Sm),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "NEARBY PREVIEW · SKILL-ONLY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HailoColors.ActiveConnection,
-                    )
-                    Text(
-                        text = "#${vm.myIdTail}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = HailoColors.PrimaryText,
-                    )
-                }
-                val previewSkills = Skills.names(skillMask)
-                if (previewSkills.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        previewSkills.forEach { skill ->
-                            HailoStatusPill(
-                                text = skill,
-                                containerColor = HailoColors.SelectedContainer,
-                                contentColor = HailoColors.OnSelectedContainer,
-                                borderColor = HailoColors.PrimaryAction.copy(alpha = 0.35f),
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = "Only your encrypted skill tags and anonymous ID (#${vm.myIdTail}) are broadcast nearby. Your name, bio, and link stay private on this phone until a mutual handshake.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HailoColors.SupportingText,
-                )
-            }
-        }
-
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
             label = { Text("Name") },
-            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+            placeholder = { Text("Your name", color = HailoColors.Outline) },
             leadingIcon = {
                 PersonIcon(
                     color = HailoColors.SupportingText,
@@ -1026,7 +967,7 @@ fun OnboardingScreen(
             value = role,
             onValueChange = { role = it },
             label = { Text("Course or Affiliation") },
-            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+            placeholder = { Text("CS Student", color = HailoColors.Outline) },
             singleLine = true,
             shape = fieldShape,
             colors = fieldColors,
@@ -1119,16 +1060,14 @@ fun OnboardingScreen(
             label = { Text("LinkedIn or GitHub profile link") },
             placeholder = { Text("https://linkedin.com/in/yourname", color = HailoColors.Outline) },
             isError = linkError,
-            supportingText = {
-                Text(
-                    text = if (linkError) {
-                        "Use a valid https:// link (for example, https://github.com/yourname)."
-                    } else {
-                        "HTTPS links only · shared only after a mutual handshake."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            },
+            supportingText = if (linkError) {
+                {
+                    Text(
+                        text = "Enter a valid https:// link.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            } else null,
             leadingIcon = {
                 LinkIcon(
                     color = HailoColors.SupportingText,
@@ -1145,7 +1084,7 @@ fun OnboardingScreen(
             value = bio,
             onValueChange = { bio = it },
             label = { Text("Short bio") },
-            placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+            placeholder = { Text("A line about what you're building", color = HailoColors.Outline) },
             maxLines = 3,
             shape = fieldShape,
             colors = fieldColors,
@@ -1252,11 +1191,6 @@ fun OnboardingScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            Text(
-                text = "Deletes your profile, saved connections, and local encryption key from this phone.",
-                style = MaterialTheme.typography.bodySmall,
-                color = HailoColors.SupportingText,
-            )
             if (confirmDeleteAll) {
                 AlertDialog(
                     onDismissRequest = { confirmDeleteAll = false },
@@ -1285,7 +1219,7 @@ fun OnboardingScreen(
                     title = { Text("Clear all local data?") },
                     text = {
                         Text(
-                            "This permanently deletes your profile, all saved connections, and the device encryption key from Android Keystore. This cannot be undone."
+                            "Removes your profile and saved connections from this phone. This cannot be undone."
                         )
                     },
                     confirmButton = {
@@ -1492,6 +1426,7 @@ private fun EventJoinScreen(
     cardStyle: CardStyle = CardStyle.Black,
     onCardStyleChange: (CardStyle) -> Unit = {},
     onJoinEvent: (String, Int) -> Unit,
+    onRegisterCreatedEvent: (code: String, name: String) -> Unit = { _, _ -> },
     onCreateEventComplete: (
         code: String,
         name: String,
@@ -1655,10 +1590,6 @@ private fun EventJoinScreen(
                             )
                         }
                     }
-                    Text(
-                        text = "Get notified when nearby peers have these skills.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
 
                 Row(
@@ -1679,12 +1610,6 @@ private fun EventJoinScreen(
                         onClick = { onJoinEvent(DEFAULT_EVENT_CODE, lookingMask) },
                     )
                 }
-
-                Text(
-                    text = "Event-scoped & encrypted · Only attendees with the same event code can see your encrypted skill tags. Switching events stops discovery and resets handshake tokens.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HailoColors.SupportingText,
-                )
 
                 HailoSecondaryButton(
                     onClick = {
@@ -1714,7 +1639,7 @@ private fun EventJoinScreen(
                 EventInvitationCard(
                     code = generatedCode,
                     style = cardStyle,
-                    eventName = createdName.ifBlank { "xxxxx" },
+                    eventName = createdName.ifBlank { "Event name" },
                     eventDate = createdDate,
                 )
 
@@ -1722,7 +1647,7 @@ private fun EventJoinScreen(
                     value = createdName,
                     onValueChange = { createdName = it },
                     label = { Text("Event name") },
-                    placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+                    placeholder = { Text("CICS Tech Summit", color = HailoColors.Outline) },
                     singleLine = true,
                     shape = fieldShape,
                     colors = fieldColors,
@@ -1744,7 +1669,7 @@ private fun EventJoinScreen(
                     value = createdDescription,
                     onValueChange = { createdDescription = it.take(MAX_EVENT_DESCRIPTION_CHARS) },
                     label = { Text("Event description (optional)") },
-                    placeholder = { Text("xxxxx", color = HailoColors.Outline) },
+                    placeholder = { Text("Short description", color = HailoColors.Outline) },
                     minLines = 2,
                     maxLines = 3,
                     supportingText = {
@@ -1825,6 +1750,7 @@ private fun EventJoinScreen(
                     enabled = createdName.isNotBlank(),
                     onClick = {
                         onCodeGenerated(generatedCode)
+                        onRegisterCreatedEvent(generatedCode, createdName)
                         copied = false
                         modeName = EventFlowMode.Created.name
                     },
@@ -2012,10 +1938,10 @@ fun NearbyScreen(
     if (showPermissionRationale) {
         AlertDialog(
             onDismissRequest = { showPermissionRationale = false },
-            title = { Text("Bluetooth & Nearby permissions") },
+            title = { Text("Bluetooth permission") },
             text = {
                 Text(
-                    "Hailo uses Bluetooth Low Energy and Nearby Connections to discover encrypted skill tags around you and exchange cards offline. Hailo never tracks your GPS location (neverForLocation)."
+                    "Hailo uses Bluetooth to find nearby attendees and swap cards offline. Your location is never tracked."
                 )
             },
             confirmButton = {
@@ -2081,24 +2007,23 @@ fun NearbyScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val displayFont = MaterialTheme.typography.headlineLarge.fontFamily
+                        val displayCode = currentEvent?.code ?: eventCode.uppercase()
+                        val titleName = eventName.takeUnless { it.equals(displayCode, ignoreCase = true) }
+                            ?: currentEvent?.name?.takeUnless { it.equals(displayCode, ignoreCase = true) }
+                            ?: "Active event"
                         Column(
                             modifier = Modifier.weight(1f).padding(end = HailoSpacing.Md),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "ACTIVE EVENT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HailoColors.SupportingText,
-                            )
-                            Text(
-                                text = eventName,
+                                text = titleName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontFamily = displayFont,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = currentEvent?.code ?: eventCode.uppercase(),
+                                text = "ACTIVE EVENT · $displayCode",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = HailoColors.ActiveConnection,
                             )
@@ -2111,15 +2036,6 @@ fun NearbyScreen(
                             onClick = onViewEvent,
                         )
                     }
-                }
-
-                if (running) {
-                    HailoStatusPill(
-                        text = "Broadcasting skills · Encrypted",
-                        containerColor = HailoColors.VerifiedContainer,
-                        contentColor = HailoColors.ActiveConnection,
-                        borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
-                    )
                 }
 
                 Row(
@@ -2247,12 +2163,6 @@ fun NearbyScreen(
                 if (radar) {
                     SignalRadar(peers = peers, running = running)
                 }
-
-                Text(
-                    text = "Tap Interested to open a 30-second mutual handshake. Your full card is only shared after both phones agree.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = HailoColors.SupportingText,
-                )
 
                 when (val state = exchange) {
                     is ExchangeState.Waiting -> {
@@ -2454,7 +2364,6 @@ fun HandshakeScreen(
 ) {
     val state by vm.exchangeState.collectAsState()
     val user by vm.user.collectAsState()
-    val exchangeDebug by vm.exchangeDebug.collectAsState()
     val nfcState by vm.nfcState.collectAsState()
     val current = previewState ?: state
 
@@ -2521,15 +2430,15 @@ fun HandshakeScreen(
         }
         val subtitle = when (current) {
             ExchangeState.Idle -> when (val nfc = nfcState) {
-                is NfcState.Ready -> "Tap the upper-middle backs of both phones together and hold steady for 2 seconds."
+                is NfcState.Ready -> "Hold phone backs together for 2 seconds."
                 is NfcState.Failed -> nfc.reason
                 else -> "Select a nearby peer to connect."
             }
-            is ExchangeState.Waiting -> "No personal details are sent until both phones verify a fresh event token."
-            is ExchangeState.Connecting -> "Verifying 30-second handshake token before revealing name & role…"
-            is ExchangeState.Confirming -> "Only name, role, and skills are shown here. Full card shares only if both accept."
+            is ExchangeState.Waiting -> "Waiting for them to tap Interested."
+            is ExchangeState.Connecting -> "Connecting…"
+            is ExchangeState.Confirming -> "Accept to share your full card."
             is ExchangeState.Failed -> null
-            is ExchangeState.Done -> "Encrypted and saved on this phone."
+            is ExchangeState.Done -> "Saved to Connections."
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2556,7 +2465,7 @@ fun HandshakeScreen(
                 when (nfcState) {
                     is NfcState.Ready -> {
                         HailoStatusPill(
-                            text = "NFC active · encrypted token tap",
+                            text = "NFC ready",
                             containerColor = HailoColors.VerifiedContainer,
                             contentColor = HailoColors.ActiveConnection,
                             borderColor = HailoColors.ActiveConnection.copy(alpha = 0.45f),
@@ -2587,7 +2496,7 @@ fun HandshakeScreen(
                     }
                 }
                 HailoStatusPill(
-                    text = "Expires in ${secondsLeft}s · 30s token window",
+                    text = "Expires in ${secondsLeft}s",
                     containerColor = HailoColors.SelectedContainer,
                     contentColor = HailoColors.OnSelectedContainer,
                     borderColor = HailoColors.PrimaryAction.copy(alpha = 0.45f),
@@ -2613,7 +2522,7 @@ fun HandshakeScreen(
                     }
                     when (val nfc = nfcState) {
                         is NfcState.Ready -> Text(
-                            text = "NFC ready — hold phone backs together (upper-middle) for 2 seconds.",
+                            text = "Hold phone backs together.",
                             style = MaterialTheme.typography.bodySmall,
                             color = HailoColors.ActiveConnection,
                         )
@@ -2647,9 +2556,9 @@ fun HandshakeScreen(
                 }
                 HailoStatusPill(
                     text = if (current.localAccepted) {
-                        "Waiting for ${preview.fullName} to accept · ${secondsLeft}s"
+                        "Waiting for ${preview.fullName} · ${secondsLeft}s"
                     } else {
-                        "Token verified · ${secondsLeft}s to respond"
+                        "${secondsLeft}s to respond"
                     },
                     containerColor = HailoColors.VerifiedContainer,
                     contentColor = HailoColors.ActiveConnection,
@@ -2709,13 +2618,13 @@ fun HandshakeScreen(
                         enabled = nfcState !is NfcState.Ready,
                     ) {
                         Text(
-                            text = if (nfcState is NfcState.Ready) "Hold phones back-to-back…" else "Try NFC tap fallback",
+                            text = if (nfcState is NfcState.Ready) "Hold phones back-to-back…" else "Try NFC tap instead",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
                     when (val nfc = nfcState) {
                         is NfcState.Ready -> Text(
-                            text = "NFC active on both phones — hold backs together (upper-middle) for 2 seconds.",
+                            text = "Hold phone backs together.",
                             style = MaterialTheme.typography.bodySmall,
                             color = HailoColors.ActiveConnection,
                         )
@@ -2776,13 +2685,6 @@ fun HandshakeScreen(
                 }
             }
         }
-        if (previewState == null && state !is ExchangeState.Done) {
-            Text(
-                text = "Nearby: $exchangeDebug",
-                style = MaterialTheme.typography.bodySmall,
-                color = HailoColors.SupportingText,
-            )
-        }
         if (!isPendingConfirm) {
             HailoSecondaryButton(onClick = { onDismissPreview?.invoke() ?: vm.go(Screen.Nearby) }) {
                 ArrowLeftIcon(color = LocalContentColor.current, modifier = Modifier.size(15.dp))
@@ -2806,10 +2708,10 @@ fun SavedScreen(vm: HailoViewModel) {
     if (showCloudSyncConsent) {
         AlertDialog(
             onDismissRequest = { showCloudSyncConsent = false },
-            title = { Text("Enable optional cloud sync?") },
+            title = { Text("Enable cloud sync?") },
             text = {
                 Text(
-                    "Hailo is offline-first and stores your cards encrypted on this phone. Turning on cloud sync uploads only anonymized connection metadata (IDs, event hash, method, and timestamp — never names, bios, or links) when online."
+                    "Hailo works offline by default. Turning on cloud sync backs up anonymized connection logs (no names, bios, or links) when you're online."
                 )
             },
             confirmButton = {
@@ -2819,7 +2721,7 @@ fun SavedScreen(vm: HailoViewModel) {
                         vm.setCloudSyncEnabled(true)
                     },
                 ) {
-                    Text("Enable sync", color = HailoColors.PrimaryAction)
+                    Text("Enable", color = HailoColors.PrimaryAction)
                 }
             },
             dismissButton = {
@@ -2841,14 +2743,7 @@ fun SavedScreen(vm: HailoViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Connections", style = MaterialTheme.typography.headlineLarge)
-                        Text(
-                            text = "Encrypted on this phone · Offline-first",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HailoColors.SupportingText,
-                        )
-                    }
+                    Text("Connections", style = MaterialTheme.typography.headlineLarge)
                     HailoStatusPill(
                         text = "${logs.size} saved",
                         containerColor = HailoColors.Surface,
@@ -2875,14 +2770,14 @@ fun SavedScreen(vm: HailoViewModel) {
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "Cloud sync (optional)",
+                                text = "Cloud sync",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
                                 text = if (cloudSyncEnabled) {
-                                    "On · syncs anonymized connection logs when online"
+                                    "On · backs up logs when online"
                                 } else {
-                                    "Off · stays encrypted on this phone only"
+                                    "Off · saved on this phone"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = HailoColors.SupportingText,

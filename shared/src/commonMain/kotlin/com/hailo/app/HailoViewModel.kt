@@ -7,6 +7,7 @@ import com.hailo.app.cloud.AuthResult
 import com.hailo.app.cloud.EventAuthClient
 import com.hailo.app.cloud.SyncManager
 import com.hailo.app.cloud.SyncState
+import com.hailo.app.cloud.offlineVerifiedEvent
 import com.hailo.app.data.*
 import com.hailo.app.exchange.CardExchanger
 import com.hailo.app.exchange.ExchangeState
@@ -67,6 +68,7 @@ class HailoViewModel(
     private val notifiedPeers = mutableSetOf<Long>()
     private val recentInterestPrompts = mutableMapOf<Long, Long>()
     private var interestJob: Job? = null
+    private var joinJob: Job? = null
 
     private val _incomingInterestPeerId = MutableStateFlow<Long?>(null)
     val incomingInterestPeerId: StateFlow<Long?> = _incomingInterestPeerId
@@ -256,27 +258,88 @@ class HailoViewModel(
         go(Screen.EventJoin)
     }
 
-    fun joinEvent(code: String, lookingMask: Int = _lookingForMask.value) = viewModelScope.launch {
-        val verified = eventAuth.resolveEvent(code)
-        val switchedEvent = eventHash.value != 0 && eventHash.value != verified.eventHash
-        if (switchedEvent) {
-            // Stop discovery and reset handshake replay caches whenever switching events.
+    fun registerCreatedEvent(code: String, name: String) = viewModelScope.launch {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return@launch
+        val created = eventAuth.createEvent(code, cleanName)
+        dao.upsertEvent(
+            Event(
+                code = created.code,
+                eventHash = created.eventHash,
+                name = created.name,
+                canOfferMask = mySkillMask,
+                lookingForMask = _lookingForMask.value,
+            )
+        )
+    }
+
+    fun joinEvent(
+        code: String,
+        lookingMask: Int = _lookingForMask.value,
+        customName: String? = null,
+    ) {
+        val cleanCustomName = customName?.trim()?.takeIf { it.isNotEmpty() }
+        val base = offlineVerifiedEvent(code)
+        val switchedLocal = eventHash.value != 0 && eventHash.value != base.eventHash
+        if (switchedLocal) {
             stop()
         }
-        val event = Event(
-            code = verified.code,
-            eventHash = verified.eventHash,
-            name = verified.name,
+        val initialEvent = Event(
+            code = base.code,
+            eventHash = base.eventHash,
+            name = cleanCustomName ?: base.name,
             canOfferMask = mySkillMask,
             lookingForMask = lookingMask,
         )
-        dao.upsertEvent(event)
-        currentEventSecret = verified.eventSecret
-        _currentEvent.value = event
+        currentEventSecret = base.eventSecret
+        _currentEvent.value = initialEvent
         _lookingForMask.value = lookingMask
-        eventHash.value = verified.eventHash
+        eventHash.value = base.eventHash
         notifiedPeers.clear()
+
+        // Navigate synchronously so EventJoin's auto-join LaunchedEffect does not race against async resolution.
         go(Screen.Nearby)
+
+        joinJob?.cancel()
+        joinJob = viewModelScope.launch {
+            if (cleanCustomName == null) {
+                val cachedName = dao.getEventByHash(base.eventHash)?.name
+                    ?.takeIf { it.isNotBlank() && !it.equals(base.code, ignoreCase = true) }
+                if (cachedName != null) {
+                    _currentEvent.value = initialEvent.copy(name = cachedName)
+                }
+            }
+            val verified = if (cleanCustomName != null) {
+                eventAuth.createEvent(code, cleanCustomName)
+            } else {
+                val resolved = eventAuth.resolveEvent(code)
+                if (!resolved.verifiedOnline && resolved.name.equals(resolved.code, ignoreCase = true)) {
+                    val cachedName = dao.getEventByHash(resolved.eventHash)?.name
+                        ?.takeIf { it.isNotBlank() && !it.equals(resolved.code, ignoreCase = true) }
+                    if (cachedName != null) resolved.copy(name = cachedName) else resolved
+                } else {
+                    resolved
+                }
+            }
+            val event = Event(
+                code = verified.code,
+                eventHash = verified.eventHash,
+                name = verified.name,
+                canOfferMask = mySkillMask,
+                lookingForMask = lookingMask,
+            )
+            dao.upsertEvent(event)
+            val hashOrSecretChanged = eventHash.value != verified.eventHash ||
+                currentEventSecret != verified.eventSecret
+            currentEventSecret = verified.eventSecret
+            _currentEvent.value = event
+            _lookingForMask.value = lookingMask
+            eventHash.value = verified.eventHash
+            if (hashOrSecretChanged && _running.value) {
+                scanner.stop()
+                startScannerLocked()
+            }
+        }
     }
 
     fun start() {
